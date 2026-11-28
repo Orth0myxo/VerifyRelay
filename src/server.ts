@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
+import { createDatabase } from './infrastructure/database/connection.js';
 import { createLogger } from './infrastructure/logging/logger.js';
 
 const env = loadEnv();
@@ -12,11 +13,21 @@ const logger = createLogger({
   pretty: env.NODE_ENV === 'development',
 });
 
+const database = env.DATABASE_URL ? createDatabase(env.DATABASE_URL) : undefined;
+const readinessProbes = database ? [{ name: 'database', check: () => database.ping() }] : [];
+
 const app = createApp({
   serviceName: env.SERVICE_NAME,
   serviceVersion: env.SERVICE_VERSION,
   loggerInstance: logger,
+  readinessProbes,
 });
+
+if (database) {
+  app.addHook('onClose', async () => {
+    await database.close();
+  });
+}
 
 async function start(): Promise<void> {
   try {

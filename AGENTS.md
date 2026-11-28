@@ -60,6 +60,7 @@ npm run typecheck    # tsc --noEmit
 npm run lint         # ESLint
 npm run format:check # Prettier check
 npm test             # Vitest
+npm run db:migrate   # apply SQL migrations (requires DATABASE_URL)
 ```
 
 ## Definition of done

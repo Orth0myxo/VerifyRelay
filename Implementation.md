@@ -61,20 +61,20 @@ See ADRs for rationale.
 
 ## 4. Task tracker
 
-| Task    | Description                      | Status   | Notes                     |
-| ------- | -------------------------------- | -------- | ------------------------- |
-| TASK 00 | Architecture and specification   | Complete | Docs + ADRs written       |
-| TASK 01 | Project foundation               | Complete | 19 tests; health verified |
-| TASK 02 | Database and tenant foundation   | Pending  | Needs PG (deferred)       |
-| TASK 03 | Core OTP engine                  | Pending  |                           |
-| TASK 04 | Queue and delivery orchestration | Pending  | Needs Redis (deferred)    |
-| TASK 05 | SMS provider integrations        | Pending  |                           |
-| TASK 06 | Telegram integration             | Pending  |                           |
-| TASK 07 | External database integration    | Pending  |                           |
-| TASK 08 | Security and monitoring          | Pending  |                           |
-| TASK 09 | Docker and deployment            | Pending  |                           |
-| TASK 10 | Integration documentation        | Pending  | CI container validation   |
-| TASK 11 | Final testing and audit          | Pending  |                           |
+| Task    | Description                      | Status   | Notes                        |
+| ------- | -------------------------------- | -------- | ---------------------------- |
+| TASK 00 | Architecture and specification   | Complete | Docs + ADRs written          |
+| TASK 01 | Project foundation               | Complete | 19 tests; health verified    |
+| TASK 02 | Database and tenant foundation   | Complete | 59 tests; PG runtime pending |
+| TASK 03 | Core OTP engine                  | Pending  |                              |
+| TASK 04 | Queue and delivery orchestration | Pending  | Needs Redis (deferred)       |
+| TASK 05 | SMS provider integrations        | Pending  |                              |
+| TASK 06 | Telegram integration             | Pending  |                              |
+| TASK 07 | External database integration    | Pending  |                              |
+| TASK 08 | Security and monitoring          | Pending  |                              |
+| TASK 09 | Docker and deployment            | Pending  |                              |
+| TASK 10 | Integration documentation        | Pending  | CI container validation      |
+| TASK 11 | Final testing and audit          | Pending  |                              |
 
 ---
 
@@ -103,25 +103,45 @@ See ADRs for rationale.
 Verified: `lint`, `typecheck`, `format:check`, `build`, `test` (19/19) and a live boot
 returning HTTP 200 from `/v1/health` and `/v1/ready`.
 
+### TASK 02 — Database and tenant foundation
+
+- Drizzle schema for tenants, tenant configs, API keys, OTP challenges, delivery records,
+  Telegram links and Telegram linking tokens.
+- Handwritten SQL migration `migrations/0001_init.sql` with constraints, indexes and
+  row-level security.
+- RLS isolation policies for every tenant-owned table plus an `api_keys_lookup` policy for
+  authentication.
+- Migration runner with checksum tracking (`npm run db:migrate`); no `drizzle-kit`
+  dependency.
+- Lazy PostgreSQL connection factory and readiness-probe integration.
+- Storage interfaces (`TenantStore`, `ApiKeyStore`) with Postgres and in-memory adapters.
+- Tenant service: tenant creation, config defaults/validation, API-key issue/revoke/rotate.
+- API-key generation/hash/parse/verify plus Fastify authentication and scope hooks.
+- 40 new unit tests (59 total) covering keys, config, tenancy, auth, readiness and migration
+  invariants.
+
+Verified: `typecheck`, `lint`, `format:check`, `build`, `test` (59/59); live readiness
+returns 200 without a database and 503 when a configured database is unreachable.
+
 ---
 
 ## 6. Next task
 
-### TASK 02 — Database and tenant foundation
+### TASK 03 — Core OTP engine
 
-Pending PostgreSQL. Until a database is supplied:
-
-- Define storage interfaces and the Drizzle schema without running migrations.
-- Implement tenant/API-key domain logic with unit tests using fake adapters.
-- Wire real PostgreSQL integration tests once `DATABASE_URL` is available.
+- Secure OTP generation and keyed HMAC hashing (pepper outside the database).
+- Challenge store interface with Postgres and in-memory adapters.
+- Expiration, verification, attempt limits, invalidation and resend policy.
+- Rate limiting behind an interface (in-memory for unit tests; Redis-backed in TASK 04).
+- Unit tests for the full generate/verify lifecycle.
 
 ---
 
 ## 7. Next steps
 
-1. Start TASK 02: storage interfaces + Drizzle schema (unit-testable without PostgreSQL).
-2. Provide PostgreSQL (local install or connection URL) to run migrations and integration
-   tests.
+1. Start TASK 03 interface-first (no PostgreSQL or Redis required for unit tests).
+2. Provide PostgreSQL (local install or connection URL) to run `npm run db:migrate` and
+   integration tests.
 3. Provide Redis before TASK 04.
 4. Keep `Implementation.md` updated after every task.
 
@@ -145,6 +165,15 @@ Pending PostgreSQL. Until a database is supplied:
   stable.
 - Do not pipe npm output to `tail` in this shell; the stream stays open and the command
   hangs. Run scripts directly.
+- TASK 02 Postgres adapters and migrations are typechecked and statically tested but have
+  not been executed against a live PostgreSQL instance. Run `npm run db:migrate` once a
+  database is available.
+- Migrations are handwritten SQL with a checksum runner; `drizzle-kit` is intentionally not
+  a dependency. Keep `schema.ts` and `migrations/*.sql` in sync manually.
+- RLS assumes the runtime connects as a non-owner role. Table owners bypass RLS; run
+  migrations as the owner and use a separate non-owner role at runtime.
+- The `api_keys_lookup` RLS policy relies on `app.api_key_id` being set per transaction;
+  `withApiKeyLookup` does this before the auth query.
 
 ---
 

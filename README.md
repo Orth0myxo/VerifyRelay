@@ -9,10 +9,11 @@ customer's user database.
 
 ## Status
 
-| Task    | Description                    | Status   |
-| ------- | ------------------------------ | -------- |
-| TASK 00 | Architecture and specification | Complete |
-| TASK 01 | Project foundation             | Complete |
+| Task    | Description                    | Status                        |
+| ------- | ------------------------------ | ----------------------------- |
+| TASK 00 | Architecture and specification | Complete                      |
+| TASK 01 | Project foundation             | Complete                      |
+| TASK 02 | Database and tenant foundation | Complete (PG runtime pending) |
 
 See [Implementation.md](./Implementation.md) for the authoritative continuation log and
 [docs/decisions](./docs/decisions) for architecture decision records.
@@ -34,6 +35,7 @@ custom carrier gateways and analytics dashboards are explicitly out of scope.
 ## Documentation map
 
 - Architecture: [docs/architecture/overview.md](./docs/architecture/overview.md)
+- Data model: [docs/architecture/data-model.md](./docs/architecture/data-model.md)
 - Decisions: [docs/decisions](./docs/decisions)
 - API: `docs/api` (OpenAPI generated in TASK 10)
 - Integration: `docs/integration`

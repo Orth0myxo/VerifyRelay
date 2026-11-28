@@ -1,0 +1,94 @@
+# Data Model
+
+The PostgreSQL schema is defined twice and must be kept in sync:
+
+- `src/infrastructure/database/schema.ts` — Drizzle ORM schema used by adapters.
+- `migrations/0001_init.sql` — authoritative DDL, constraints, indexes and RLS policies.
+
+There is no `drizzle-kit` dependency; migrations are plain SQL applied by
+`npm run db:migrate`.
+
+## Tables
+
+| Table                  | Purpose                                           | Tenant-owned  |
+| ---------------------- | ------------------------------------------------- | ------------- |
+| `tenants`              | Customer account and status                       | yes (own row) |
+| `tenant_configs`       | OTP policy, channel flags, provider preferences   | yes           |
+| `api_keys`             | Hashed API keys, scopes, lifecycle                | yes           |
+| `otp_challenges`       | Challenge id, code hash, expiry, attempts, status | yes           |
+| `delivery_records`     | Delivery state machine, timestamps, provider ids  | yes           |
+| `telegram_links`       | Tenant account reference → Telegram chat id       | yes           |
+| `telegram_link_tokens` | Single-use, expiring linking tokens               | yes           |
+
+`_migrations` is created by the runner and records applied migration names and checksums.
+
+## Isolation model
+
+Every tenant-owned table has `tenant_id` (except `tenants`, which uses `id`) and RLS enabled.
+Two session settings drive policies:
+
+- `app.tenant_id` — set per transaction by `withTenant()`.
+- `app.api_key_id` — set per transaction by `withApiKeyLookup()` during authentication.
+
+Helpers `app_current_tenant_id()` and `app_current_api_key_id()` read these settings safely
+(empty or missing values yield `NULL`, so policies deny access).
+
+`api_keys` has two permissive SELECT policies: tenant isolation and lookup by `key_id`.
+The lookup policy allows the auth flow to resolve a presented key before a tenant is known;
+the application still verifies the key hash in constant time.
+
+### Role requirements
+
+- Run migrations as the **table owner** (owner bypasses RLS unless `FORCE ROW LEVEL
+SECURITY` is set).
+- Run the application as a **separate non-owner role** so RLS is enforced.
+- Never grant the runtime role `BYPASSRLS`.
+
+## Key columns
+
+### `otp_challenges`
+
+- `id` — 128-bit opaque challenge id (not sequential).
+- `code_hash` — keyed HMAC of `challengeId:code`; plaintext is never stored.
+- `expires_at` — computed at generation; delivery delay never extends it.
+- `attempts` / `max_attempts` — verification attempt limits.
+- `resend_count` — resend accounting.
+- `status` — `pending`, `verified`, `expired`, `invalidated`, `locked`.
+
+### `delivery_records`
+
+- `state` — `queued`, `processing`, `accepted`, `sent`, `delivered`, `failed`, `expired`,
+  `unknown`. Provider acceptance is not delivery.
+- Timestamps at each stage (`request_at`, `queued_at`, `processing_at`,
+  `provider_request_at`, `provider_accepted_at`, `delivered_at`) localize latency.
+- `idempotency_key` is unique to prevent duplicate sends.
+- `provider_message_id` enables status reconciliation and webhook matching.
+
+### `api_keys`
+
+- `key_id` — public lookup id embedded in the key.
+- `key_hash` — SHA-256 of the full key; plaintext is shown once and never stored.
+- `scopes` — JSON array of permission strings.
+- `status` — `active`, `revoked`, `expired`.
+
+## Personal data
+
+Phone numbers (`otp_challenges.destination`), Telegram chat ids and customer account
+references are personal data. Collect only what is required to deliver and verify a
+challenge. Retention and deletion policies are finalized in TASK 08.
+
+## Migration workflow
+
+```bash
+DATABASE_URL=postgres://user:pass@host:5432/otp npm run db:migrate
+```
+
+The runner applies files in filename order inside a transaction, records a SHA-256 checksum,
+and refuses to continue if an applied file changed. Add new files as
+`migrations/0002_<description>.sql`; never edit an applied migration.
+
+## Deferred
+
+PostgreSQL integration tests are not yet run because no database is available on the
+development host. Once supplied, verify: migrations apply cleanly, RLS blocks cross-tenant
+reads, and the auth lookup works through `withApiKeyLookup`.
