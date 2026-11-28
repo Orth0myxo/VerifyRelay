@@ -47,17 +47,17 @@ rewriting business logic.
 
 ## 3. Module boundaries
 
-| Module | Responsibility | Must not |
-| --- | --- | --- |
-| API | HTTP, validation, auth middleware, response envelope, versioning, OpenAPI | Contain OTP business rules |
-| Auth / Tenants | API keys, tenant identification, config, quotas, permissions | Handle OTP codes |
-| OTP Engine | Generation, hashing, challenges, expiration, verification, resend, attempts | Call providers directly |
-| Delivery | Channel/provider selection, queueing, retries, state machine, idempotency | Generate or verify OTPs |
-| Providers | `sendMessage`, `getMessageStatus`, `validateWebhook`, `normalizeResponse` | Leak provider details upward |
-| Telegram | Bot client, linking workflow, chat-ID storage, delivery errors | Trust usernames as ownership |
-| Webhooks | Provider + outbound customer webhooks, verification, replay protection | Contain business rules |
-| Database | Connections, storage adapters, migrations, transactions | Leak SQL into business modules |
-| Monitoring | Logs, metrics, traces, health checks | Store sensitive payloads |
+| Module         | Responsibility                                                              | Must not                       |
+| -------------- | --------------------------------------------------------------------------- | ------------------------------ |
+| API            | HTTP, validation, auth middleware, response envelope, versioning, OpenAPI   | Contain OTP business rules     |
+| Auth / Tenants | API keys, tenant identification, config, quotas, permissions                | Handle OTP codes               |
+| OTP Engine     | Generation, hashing, challenges, expiration, verification, resend, attempts | Call providers directly        |
+| Delivery       | Channel/provider selection, queueing, retries, state machine, idempotency   | Generate or verify OTPs        |
+| Providers      | `sendMessage`, `getMessageStatus`, `validateWebhook`, `normalizeResponse`   | Leak provider details upward   |
+| Telegram       | Bot client, linking workflow, chat-ID storage, delivery errors              | Trust usernames as ownership   |
+| Webhooks       | Provider + outbound customer webhooks, verification, replay protection      | Contain business rules         |
+| Database       | Connections, storage adapters, migrations, transactions                     | Leak SQL into business modules |
+| Monitoring     | Logs, metrics, traces, health checks                                        | Store sensitive payloads       |
 
 ## 4. Core data flow
 

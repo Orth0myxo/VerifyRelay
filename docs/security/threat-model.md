@@ -24,23 +24,23 @@ architecture must provide. Detailed audits occur in TASK 08.
 
 ## Threats and controls
 
-| Threat | Control |
-| --- | --- |
-| OTP brute force | Attempt limits, per-account/destination/IP rate limits, short expiry, temporary blocking |
-| OTP interception in DB | Store keyed HMAC only; pepper outside DB; constant-time compare |
-| OTP leakage via logs | Redaction; never log codes or provider payload secrets |
-| API key theft | Hash at rest, show once, revoke/rotate, scoped permissions |
-| Cross-tenant access | `tenant_id` scoping in repositories + PostgreSQL RLS |
-| Replay of provider webhook | Signature verification, event-ID dedupe, timestamp window |
-| Forged outbound webhook | HMAC signature with per-tenant secret |
-| Duplicate SMS / double charge | Idempotency keys; no auto-failover on ambiguous timeout |
-| Telegram impersonation | Single-use expiring deep-link token; chat ID only; never trust username |
-| Provider credential leak | Env/secrets manager only; never committed; `.env.example` placeholders |
-| Enumeration of challenges | Opaque 128-bit IDs; uniform error responses |
-| Queue flooding / abuse | Tenant quotas, rate limits, idempotent enqueue |
-| Sensitive data retention | Minimize PII; configurable retention; avoid message bodies |
-| Webhook SSRF (customer URLs) | Allowlist/validation of outbound URLs in TASK 07 |
-| Dependency compromise | Lockfile, pinned versions, CI audit in TASK 10 |
+| Threat                        | Control                                                                                  |
+| ----------------------------- | ---------------------------------------------------------------------------------------- |
+| OTP brute force               | Attempt limits, per-account/destination/IP rate limits, short expiry, temporary blocking |
+| OTP interception in DB        | Store keyed HMAC only; pepper outside DB; constant-time compare                          |
+| OTP leakage via logs          | Redaction; never log codes or provider payload secrets                                   |
+| API key theft                 | Hash at rest, show once, revoke/rotate, scoped permissions                               |
+| Cross-tenant access           | `tenant_id` scoping in repositories + PostgreSQL RLS                                     |
+| Replay of provider webhook    | Signature verification, event-ID dedupe, timestamp window                                |
+| Forged outbound webhook       | HMAC signature with per-tenant secret                                                    |
+| Duplicate SMS / double charge | Idempotency keys; no auto-failover on ambiguous timeout                                  |
+| Telegram impersonation        | Single-use expiring deep-link token; chat ID only; never trust username                  |
+| Provider credential leak      | Env/secrets manager only; never committed; `.env.example` placeholders                   |
+| Enumeration of challenges     | Opaque 128-bit IDs; uniform error responses                                              |
+| Queue flooding / abuse        | Tenant quotas, rate limits, idempotent enqueue                                           |
+| Sensitive data retention      | Minimize PII; configurable retention; avoid message bodies                               |
+| Webhook SSRF (customer URLs)  | Allowlist/validation of outbound URLs in TASK 07                                         |
+| Dependency compromise         | Lockfile, pinned versions, CI audit in TASK 10                                           |
 
 ## Non-negotiable invariants
 

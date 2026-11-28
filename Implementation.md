@@ -22,17 +22,17 @@ completed work is not repeated or reverted.
 
 ## 2. Environment
 
-| Item | Value |
-| --- | --- |
-| Host | Android/proot Ubuntu 26.04, arm64 |
-| RAM | ~3.5 GB total, low headroom — keep the toolchain light |
-| Node.js | v22.23.3 (LTS) |
-| npm | 10.9.9 |
-| git | 2.53.0 |
-| PostgreSQL | Not installed (deferred) |
-| Redis | Not installed (deferred) |
-| Docker | Not installed; container validation via GitHub Actions from TASK 10 |
-| GitHub | Local git only until a remote + credentials are provided |
+| Item       | Value                                                               |
+| ---------- | ------------------------------------------------------------------- |
+| Host       | Android/proot Ubuntu 26.04, arm64                                   |
+| RAM        | ~3.5 GB total, low headroom — keep the toolchain light              |
+| Node.js    | v22.23.3 (LTS)                                                      |
+| npm        | 10.9.9                                                              |
+| git        | 2.53.0                                                              |
+| PostgreSQL | Not installed (deferred)                                            |
+| Redis      | Not installed (deferred)                                            |
+| Docker     | Not installed; container validation via GitHub Actions from TASK 10 |
+| GitHub     | Local git only until a remote + credentials are provided            |
 
 **Constraint:** the phone environment must stay lightweight. Do not add local Docker,
 Postgres or Redis as a development dependency. Integration tests run only when services
@@ -44,37 +44,37 @@ are supplied; container tests run in CI.
 
 See ADRs for rationale.
 
-| Area | Decision | ADR |
-| --- | --- | --- |
-| Architecture | Modular monolith, one deployable image, replaceable adapters | 0001 |
-| OTP storage | Keyed HMAC-SHA256 over `challengeId:code`, pepper outside DB | 0002 |
-| Challenge ID | 128-bit opaque random identifier | 0002 |
-| Tenant isolation | App-layer scoping + PostgreSQL RLS defense-in-depth | 0003 |
-| Storage | Storage interfaces; Postgres adapter first; Mode A/B | 0004 |
-| Providers | Common interface; idempotency; no auto-failover on timeout | 0005 |
-| Deployment | Multi-stage image; api/worker entrypoints; CI container tests | 0006 |
-| Telegram | Deep-link linking, single-use tokens, chat-ID delivery | 0007 |
-| Testing | Unit first; integration deferred until services supplied | 0008 |
-| Observability | Pino structured logs; OpenTelemetry in TASK 08 | 0009 |
+| Area             | Decision                                                      | ADR  |
+| ---------------- | ------------------------------------------------------------- | ---- |
+| Architecture     | Modular monolith, one deployable image, replaceable adapters  | 0001 |
+| OTP storage      | Keyed HMAC-SHA256 over `challengeId:code`, pepper outside DB  | 0002 |
+| Challenge ID     | 128-bit opaque random identifier                              | 0002 |
+| Tenant isolation | App-layer scoping + PostgreSQL RLS defense-in-depth           | 0003 |
+| Storage          | Storage interfaces; Postgres adapter first; Mode A/B          | 0004 |
+| Providers        | Common interface; idempotency; no auto-failover on timeout    | 0005 |
+| Deployment       | Multi-stage image; api/worker entrypoints; CI container tests | 0006 |
+| Telegram         | Deep-link linking, single-use tokens, chat-ID delivery        | 0007 |
+| Testing          | Unit first; integration deferred until services supplied      | 0008 |
+| Observability    | Pino structured logs; OpenTelemetry in TASK 08                | 0009 |
 
 ---
 
 ## 4. Task tracker
 
-| Task | Description | Status | Notes |
-| --- | --- | --- | --- |
-| TASK 00 | Architecture and specification | Complete | Docs + ADRs written |
-| TASK 01 | Project foundation | In progress | See below |
-| TASK 02 | Database and tenant foundation | Pending | Needs PG (deferred) |
-| TASK 03 | Core OTP engine | Pending | |
-| TASK 04 | Queue and delivery orchestration | Pending | Needs Redis (deferred) |
-| TASK 05 | SMS provider integrations | Pending | |
-| TASK 06 | Telegram integration | Pending | |
-| TASK 07 | External database integration | Pending | |
-| TASK 08 | Security and monitoring | Pending | |
-| TASK 09 | Docker and deployment | Pending | |
-| TASK 10 | Integration documentation | Pending | CI container validation |
-| TASK 11 | Final testing and audit | Pending | |
+| Task    | Description                      | Status   | Notes                     |
+| ------- | -------------------------------- | -------- | ------------------------- |
+| TASK 00 | Architecture and specification   | Complete | Docs + ADRs written       |
+| TASK 01 | Project foundation               | Complete | 19 tests; health verified |
+| TASK 02 | Database and tenant foundation   | Pending  | Needs PG (deferred)       |
+| TASK 03 | Core OTP engine                  | Pending  |                           |
+| TASK 04 | Queue and delivery orchestration | Pending  | Needs Redis (deferred)    |
+| TASK 05 | SMS provider integrations        | Pending  |                           |
+| TASK 06 | Telegram integration             | Pending  |                           |
+| TASK 07 | External database integration    | Pending  |                           |
+| TASK 08 | Security and monitoring          | Pending  |                           |
+| TASK 09 | Docker and deployment            | Pending  |                           |
+| TASK 10 | Integration documentation        | Pending  | CI container validation   |
+| TASK 11 | Final testing and audit          | Pending  |                           |
 
 ---
 
@@ -88,35 +88,41 @@ See ADRs for rationale.
 - Wrote ADRs 0001–0009.
 - Established the testing strategy and environment constraints.
 
----
-
-## 6. In progress
-
 ### TASK 01 — Project foundation
 
-Planned deliverables:
-
-- `package.json`, `tsconfig.json`, npm scripts.
-- ESLint flat config + Prettier.
-- Zod-validated environment configuration.
-- Shared error model and consistent API response envelope.
-- Pino structured logging with secret redaction.
-- Fastify app factory (`createApp`) and server entrypoint.
+- npm project, TypeScript strict (ESM/NodeNext), build and dev scripts.
+- ESLint 9 flat config + Prettier; all files formatted.
+- Zod-validated environment configuration (empty strings treated as unset).
+- Shared `AppError` model, error codes and standard success/error envelopes.
+- Fastify app factory with request IDs, central error handler and 404 envelope.
+- Pino structured logging with redaction of secrets and OTPs.
 - `/v1/health` and `/v1/ready` endpoints.
-- Vitest configuration and foundational tests.
-- `.env.example`, `AGENTS.md`.
+- Vitest configuration with 19 passing unit tests.
+- `.env.example` and `AGENTS.md`.
 
-Completion criteria: `npm run build`, `npm run lint`, `npm run typecheck` and
-`npm test` pass; the app starts and health endpoints respond.
+Verified: `lint`, `typecheck`, `format:check`, `build`, `test` (19/19) and a live boot
+returning HTTP 200 from `/v1/health` and `/v1/ready`.
+
+---
+
+## 6. Next task
+
+### TASK 02 — Database and tenant foundation
+
+Pending PostgreSQL. Until a database is supplied:
+
+- Define storage interfaces and the Drizzle schema without running migrations.
+- Implement tenant/API-key domain logic with unit tests using fake adapters.
+- Wire real PostgreSQL integration tests once `DATABASE_URL` is available.
 
 ---
 
 ## 7. Next steps
 
-1. Finish TASK 01 and commit.
-2. Before TASK 02, obtain PostgreSQL (local or provided URL) to run migrations and
-   integration tests. Until then, implement storage interfaces and unit tests only.
-3. Before TASK 04, obtain Redis.
+1. Start TASK 02: storage interfaces + Drizzle schema (unit-testable without PostgreSQL).
+2. Provide PostgreSQL (local install or connection URL) to run migrations and integration
+   tests.
+3. Provide Redis before TASK 04.
 4. Keep `Implementation.md` updated after every task.
 
 ---
@@ -129,6 +135,16 @@ Completion criteria: `npm run build`, `npm run lint`, `npm run typecheck` and
 - No GitHub remote configured yet; commits are local until credentials are provided.
 - Real SMS testing is budget-capped (₦5,000) and must not be treated as proof of delivery
   unless provider delivery receipts are recorded.
+- npm's optional-dependency bug omitted `@rollup/rollup-linux-arm64-gnu` and
+  `@esbuild/linux-arm64`. They were installed explicitly at the locked versions. If a clean
+  install omits them again, install those exact versions.
+- Vitest `testTimeout`/`hookTimeout` are 20s because the first cold-start test can exceed 5s
+  on this host; steady-state tests run in ~20ms.
+- Fastify 5 requires an existing Pino instance via `loggerInstance`, not `logger`. The app
+  factory casts the result to the default `FastifyInstance` type to keep the public type
+  stable.
+- Do not pipe npm output to `tail` in this shell; the stream stays open and the command
+  hangs. Run scripts directly.
 
 ---
 

@@ -9,10 +9,10 @@ customer's user database.
 
 ## Status
 
-| Task | Description | Status |
-| --- | --- | --- |
+| Task    | Description                    | Status   |
+| ------- | ------------------------------ | -------- |
 | TASK 00 | Architecture and specification | Complete |
-| TASK 01 | Project foundation | In progress |
+| TASK 01 | Project foundation             | Complete |
 
 See [Implementation.md](./Implementation.md) for the authoritative continuation log and
 [docs/decisions](./docs/decisions) for architecture decision records.
