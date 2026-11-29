@@ -1,9 +1,10 @@
 # Deferred integration tests
 
-Integration tests are implemented under `tests/integration/` but still require PostgreSQL 16+,
-Redis 7+, or Docker. They skip locally when the required environment variables are absent.
-GitHub Actions supplies those services; live provider, Telegram and public callback tests
-remain deferred until credentials and approved endpoints exist.
+Integration tests are implemented under `tests/integration/` and require PostgreSQL 16+,
+Redis 7+, or Docker when run locally. They skip when the required environment variables are
+absent. GitHub Actions supplies those services and the suite passes there; live provider,
+Telegram and public callback tests remain deferred until credentials and approved endpoints
+exist.
 
 ## Automated coverage
 
@@ -18,6 +19,9 @@ The CI workflow (`.github/workflows/ci.yml`) runs three sequential jobs:
 
 CI never uses real provider credentials, sends no real SMS/Telegram messages and does not
 deploy the service. The container job binds the API to `127.0.0.1:3000`.
+
+Workflow run `46289713000` on `main` passed all three jobs: 231/231 unit tests, 24/24
+integration tests, and the Docker/Compose container validation including the worker process.
 
 ## Commands once services exist
 
@@ -66,6 +70,6 @@ first matches the CI path and makes failures easier to diagnose.
   route returns business outcomes in the success envelope. It does not return `404`.
 - The provider replay guard is in-memory per process. Multi-instance deployments need a shared
   store for cross-instance replay protection.
-- CI coverage has not yet been observed on GitHub Actions. Local execution of PostgreSQL,
-  Redis and Docker remains unavailable.
+- Local execution of PostgreSQL, Redis and Docker remains unavailable; CI supplies those
+  services and has passed. Re-run the workflow after future integration changes.
 - Sandbox or simulated delivery is never proof of real-world delivery.

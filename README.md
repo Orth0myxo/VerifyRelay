@@ -9,20 +9,21 @@ customer's user database.
 
 ## Status
 
-| Task    | Description                       | Status                              |
-| ------- | --------------------------------- | ----------------------------------- |
-| TASK 00 | Architecture and specification    | Complete                            |
-| TASK 01 | Project foundation                | Complete                            |
-| TASK 02 | Database and tenant foundation    | Complete (PG runtime pending)       |
-| TASK 03 | Core OTP engine                   | Complete (PG runtime pending)       |
-| TASK 04 | Queue and delivery orchestration  | Complete (Redis/PG runtime pending) |
-| TASK 05 | SMS provider integrations         | Complete (no live SMS)              |
-| TASK 06 | Telegram integration              | Complete (no live bot)              |
-| TASK 07 | External integration and webhooks | Complete (no live endpoint)         |
-| TASK 08 | Security and monitoring           | Complete                            |
-| TASK 09 | Docker and deployment             | Complete (CI validation pending)    |
-| TASK 10 | Integration documentation         | Complete                            |
-| TASK 11 | Final testing and audit           | Complete (deferred integration)     |
+| Task    | Description                        | Status                                |
+| ------- | ---------------------------------- | ------------------------------------- |
+| TASK 00 | Architecture and specification     | Complete                              |
+| TASK 01 | Project foundation                 | Complete                              |
+| TASK 02 | Database and tenant foundation     | Complete (PG integration green)       |
+| TASK 03 | Core OTP engine                    | Complete (PG integration green)       |
+| TASK 04 | Queue and delivery orchestration   | Complete (Redis/PG integration green) |
+| TASK 05 | SMS provider integrations          | Complete (no live SMS)                |
+| TASK 06 | Telegram integration               | Complete (no live bot)                |
+| TASK 07 | External integration and webhooks  | Complete (no live endpoint)           |
+| TASK 08 | Security and monitoring            | Complete                              |
+| TASK 09 | Docker and deployment              | Complete (CI green)                   |
+| TASK 10 | Integration documentation          | Complete                              |
+| TASK 11 | Final testing and audit            | Complete (live integration deferred)  |
+| TASK 12 | CI integration and container tests | Complete (CI run green)               |
 
 See [Implementation.md](./Implementation.md) for the authoritative continuation log and
 [docs/decisions](./docs/decisions) for architecture decision records.
@@ -65,7 +66,8 @@ The primary development environment is a lightweight Android/proot Ubuntu host:
 
 - Node.js 22 LTS, npm, git are available.
 - PostgreSQL, Redis and Docker are **not** installed locally by default.
-- Unit tests run locally. Integration tests require services supplied later.
+- Unit tests run locally. Integration tests run in GitHub Actions with PostgreSQL/Redis and
+  skip locally unless those services are supplied.
 - Container/Docker validation runs in **GitHub Actions**, not on the phone.
 
 Do not make local Docker installation a prerequisite for development.

@@ -12,7 +12,7 @@ Guidance for AI and human contributors working in this repository.
 
 ## Workflow
 
-- Work strictly in task order (TASK 00 → TASK 11). Do not start a task before the previous
+- Work strictly in task order (TASK 00 → TASK 12). Do not start a task before the previous
   task's completion criteria are met and recorded in `Implementation.md`.
 - Write tests alongside implementation.
 - Update `Implementation.md` after every meaningful change: what was done, what remains,

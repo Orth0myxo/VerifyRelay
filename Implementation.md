@@ -32,7 +32,7 @@ completed work is not repeated or reverted.
 | PostgreSQL | Not installed (deferred)                                            |
 | Redis      | Not installed (deferred)                                            |
 | Docker     | Not installed; container validation via GitHub Actions from TASK 10 |
-| GitHub     | Remote `Orth0myxo/otp-infrastructure`; Actions not yet observed     |
+| GitHub     | Remote `Orth0myxo/otp-infrastructure`; CI run `46289713000` green   |
 
 Current validation session: Windows, Node `v24.18.0`, npm `11.16.0`; Docker, PostgreSQL and
 Redis are still unavailable locally.
@@ -65,21 +65,21 @@ See ADRs for rationale.
 
 ## 4. Task tracker
 
-| Task    | Description                        | Status                  | Notes                                                        |
-| ------- | ---------------------------------- | ----------------------- | ------------------------------------------------------------ |
-| TASK 00 | Architecture and specification     | Complete                | Docs + ADRs written                                          |
-| TASK 01 | Project foundation                 | Complete                | 19 tests; health verified                                    |
-| TASK 02 | Database and tenant foundation     | Complete                | 59 tests; PG runtime pending                                 |
-| TASK 03 | Core OTP engine                    | Complete                | 82 tests; PG adapter untested                                |
-| TASK 04 | Queue and delivery orchestration   | Complete                | 123 tests; Redis/PG pending                                  |
-| TASK 05 | SMS provider integrations          | Complete                | 160 tests; no live SMS                                       |
-| TASK 06 | Telegram integration               | Complete                | 190 tests; no live bot                                       |
-| TASK 07 | External integration and webhooks  | Complete                | 213 tests; no live endpoint                                  |
-| TASK 08 | Security and monitoring            | Complete                | 219 tests                                                    |
-| TASK 09 | Docker and deployment              | Complete                | 228 tests; CI/Docker unrun                                   |
-| TASK 10 | Integration documentation          | Complete                | OpenAPI + quickstart                                         |
-| TASK 11 | Final testing and audit            | Complete                | Deferred integration recorded                                |
-| TASK 12 | CI integration and container tests | Implemented; CI pending | Integration suite + workflow authored; not yet run on GitHub |
+| Task    | Description                        | Status   | Notes                                                         |
+| ------- | ---------------------------------- | -------- | ------------------------------------------------------------- |
+| TASK 00 | Architecture and specification     | Complete | Docs + ADRs written                                           |
+| TASK 01 | Project foundation                 | Complete | 19 tests; health verified                                     |
+| TASK 02 | Database and tenant foundation     | Complete | 59 tests; PG runtime pending                                  |
+| TASK 03 | Core OTP engine                    | Complete | 82 tests; PG adapter untested                                 |
+| TASK 04 | Queue and delivery orchestration   | Complete | 123 tests; Redis/PG pending                                   |
+| TASK 05 | SMS provider integrations          | Complete | 160 tests; no live SMS                                        |
+| TASK 06 | Telegram integration               | Complete | 190 tests; no live bot                                        |
+| TASK 07 | External integration and webhooks  | Complete | 213 tests; no live endpoint                                   |
+| TASK 08 | Security and monitoring            | Complete | 219 tests                                                     |
+| TASK 09 | Docker and deployment              | Complete | 228 tests at completion; container CI green                   |
+| TASK 10 | Integration documentation          | Complete | OpenAPI + quickstart                                          |
+| TASK 11 | Final testing and audit            | Complete | Deferred integration recorded                                 |
+| TASK 12 | CI integration and container tests | Complete | CI run `46289713000` passed verify, integration and container |
 
 ---
 
@@ -370,46 +370,51 @@ GitHub Actions could not run on this host.
   runs a credential-redacted bootstrap smoke check, prints logs on failure and tears down.
 - Updated `docs/testing/deferred-integration-tests.md` to record implemented coverage, CI
   commands, remaining live-provider gaps and the Compose owner-role limitation.
+- Pushed the workflow and observed GitHub Actions run `46289713000` on `main`: `verify`
+  passed with 231/231 unit tests, `integration` passed 24/24 tests against PostgreSQL 16 and
+  Redis 7, and `container` built and ran the Compose stack, including the worker process and
+  credential-redacted bootstrap smoke check.
+- The first CI run exposed raw `timestamptz` parameters passed to `postgres.js` as JavaScript
+  `Date` objects. Fixed `PostgresMaintenanceStore` and `PostgresWebhookStore` to pass ISO
+  strings, and updated the retention test to parse the raw timestamp string returned by
+  `postgres.js`.
 
 Verified locally after the changes: `typecheck`, `lint`, `test:unit` (231/231),
 `prettier --check --end-of-line auto .`, `build`, and `npm audit --omit=dev` (0
-vulnerabilities). PostgreSQL, Redis and Docker integration tests have not run locally; the
-GitHub Actions workflow has not yet been observed.
+vulnerabilities). Local PostgreSQL, Redis and Docker remain unavailable; CI supplies them.
 
 ---
 
 ## 6. Next task
 
-Implementation is complete. Remaining validation is CI execution plus live-provider and
-production-role checks:
+Implementation is complete. CI now passes all three jobs; remaining validation is
+live-provider and production-role checks:
 
 - PostgreSQL 16+ for migrations `0001`–`0005`, RLS checks, Postgres stores and retention.
 - Redis 7+ for rate limiting, BullMQ delivery jobs and the worker.
 - Live/sandbox Termii and Africa's Talking credentials for real SMS and callbacks.
 - A Telegram bot token and public HTTPS webhook for linking/delivery.
 - A public HTTPS receiver for outbound webhook tests.
-- Docker/Compose for container validation; CI is configured but has not yet been observed.
+- Docker/Compose for container validation; the CI `container` job passes, but local Docker
+  validation remains unavailable.
 
 ---
 
 ## 7. Next steps
 
-1. Commit and push the integration suite/workflow, then observe the GitHub Actions run.
-2. Fix CI failures; merge only after `verify`, `integration` and `container` are green.
-3. Provision PostgreSQL with a non-owner runtime role for production-like RLS validation.
-4. Supply provider and Telegram credentials only when real delivery testing is approved.
-5. Keep this log updated after every change.
+1. Provision PostgreSQL with a non-owner runtime role for production-like RLS validation.
+2. Supply provider and Telegram credentials only when real delivery testing is approved.
+3. Keep this log updated after every change.
 
 ---
 
 ## 8. Known limitations and deviations
 
-- Docker is not installed on the development host. The Dockerfile, Compose stack and CI
-  container job are authored but have not been executed locally; validate in GitHub Actions.
-- Integration tests are implemented and run in CI when PostgreSQL/Redis are supplied. They
-  have not run locally and CI has not yet been observed; unit tests remain mandatory.
-- The GitHub remote exists, but the Actions workflow has not yet run. Do not claim CI passed
-  until the workflow is observed.
+- Docker is not installed on the development host. The CI `container` job builds and runs the
+  stack successfully, but the Dockerfile and Compose stack have not been executed locally.
+- Integration tests run in CI with PostgreSQL/Redis and passed 24/24 in run `46289713000`.
+  They still skip locally when services are absent; unit tests remain mandatory.
+- GitHub Actions run `46289713000` passed on `main`; future changes must be revalidated in CI.
 - Compose runs the API and worker as the migration owner. RLS tests use a separate non-owner
   role via `SET ROLE`; production must use a non-owner runtime role.
 - Cross-tenant OTP verification returns HTTP `200` with `data.status: "not_found"`, not `404`.
@@ -426,8 +431,8 @@ production-role checks:
 - Do not pipe npm output to `tail` in this shell; the stream stays open and the command
   hangs. Run scripts directly.
 - TASK 02–09 Postgres adapters and migrations `0001`–`0005` are covered by the integration
-  suite, but that suite has not run locally and CI has not yet been observed. Run
-  `npm run db:migrate` once a database is available.
+  suite, which passes in CI. They have not been run against a locally installed PostgreSQL;
+  run `npm run db:migrate` once a database is available.
 - Migrations are handwritten SQL with a checksum runner; `drizzle-kit` is intentionally not
   a dependency. Keep `schema.ts` and `migrations/*.sql` in sync manually.
 - RLS assumes the runtime connects as a non-owner role. Table owners bypass RLS; run
@@ -435,8 +440,7 @@ production-role checks:
 - The `api_keys_lookup` RLS policy relies on `app.api_key_id` being set per transaction;
   `withApiKeyLookup` does this before the auth query.
 - `PostgresChallengeStore` and `PostgresDeliveryStore` are covered by
-  `tests/integration/database/stores.test.ts`; CI is configured to run them but has not yet
-  been observed.
+  `tests/integration/database/stores.test.ts`, which passes in CI.
   Apply migrations `0002`–`0005` before starting against an existing `0001` database.
 - `OtpService.requestOtp` invalidates prior active challenges and then inserts the new one as
   two store calls. A failure between them can leave the recipient without an active
@@ -444,8 +448,8 @@ production-role checks:
 - Resend reuses the challenge id; stale queued jobs are suppressed by `codeVersion` and marked
   `expired` / `code_superseded`. The engine does not cancel queue jobs.
 - `RedisRateLimiter`, `BullMQDeliveryQueue` and `createBullMQDeliveryWorker` are covered by
-  `tests/integration/redis/`; CI is configured to run them but has not yet been observed.
-  The in-memory limiter/queue remain the locally tested implementations.
+  `tests/integration/redis/`, which passes in CI. The in-memory limiter/queue remain the
+  locally tested implementations.
 - Delivery jobs are AES-256-GCM encrypted before entering Redis. `QUEUE_ENCRYPTION_KEY` must
   be shared by API and worker; rotating or losing it strands queued jobs. It is enforced at
   composition time.
@@ -463,8 +467,8 @@ production-role checks:
   validates the webhook secret but returns `null`; `TelegramWebhookService` owns `/start`
   handling. There is no Telegram delivery-status reconciliation.
 - Outbound webhook routes and the outbox worker are wired. Postgres `WebhookStore` is covered
-  by `tests/integration/database/stores.test.ts`, but no live customer endpoint has been
-  called and CI has not yet been observed.
+  by `tests/integration/database/stores.test.ts`, which passes in CI, but no live customer
+  endpoint has been called.
 - `WEBHOOK_ENCRYPTION_KEY` must be stable; losing it makes stored endpoint secrets
   undecryptable. Endpoint secret rotation requires creating a new endpoint.
 - The worker reaps webhook rows stuck in `delivering` after 10 minutes. Event type schemas
@@ -478,7 +482,7 @@ production-role checks:
   instead; OTel SDK/exporter integration and delivery/queue/provider metrics remain deferred.
 - Retention defaults are documented in `docs/security/retention.md`; the worker runs the
   scheduled cleanup, and the functions are covered by
-  `tests/integration/database/retention.test.ts`, but CI has not yet been observed.
+  `tests/integration/database/retention.test.ts`, which passes in CI.
 - `WORKER_CONCURRENCY`, `WEBHOOK_WORKER_INTERVAL_SECONDS` and `RETENTION_INTERVAL_SECONDS`
   are read directly from `process.env` in the worker rather than validated by `envSchema`.
   Validate them before production tuning.
