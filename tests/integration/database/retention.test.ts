@@ -53,9 +53,9 @@ describe.skipIf(!hasDatabase)('PostgreSQL retention and maintenance functions', 
          status, expires_at, created_at, updated_at)
       VALUES
         (${challengeKept}, ${tenantId}, 'sms', '+10000000020', 'hash-k', 6, 5,
-         'pending', ${future}, ${old}, ${old}),
+         'pending', ${future.toISOString()}, ${old.toISOString()}, ${old.toISOString()}),
         (${challengeDeleted}, ${tenantId}, 'sms', '+10000000021', 'hash-d', 6, 5,
-         'verified', ${future}, ${old}, ${old})
+         'verified', ${future.toISOString()}, ${old.toISOString()}, ${old.toISOString()})
     `;
     await owner.sql`
       INSERT INTO delivery_records
@@ -64,16 +64,16 @@ describe.skipIf(!hasDatabase)('PostgreSQL retention and maintenance functions', 
          created_at, updated_at)
       VALUES
         (${deliveryKept}, ${tenantId}, ${challengeKept}, 'sms', 'fake', 'queued', 1, 3,
-         ${`idem-kept-${deliveryKept}`}, 1, ${future}, ${old}, ${old}, ${old}, ${old}),
+         ${`idem-kept-${deliveryKept}`}, 1, ${future.toISOString()}, ${old.toISOString()}, ${old.toISOString()}, ${old.toISOString()}, ${old.toISOString()}),
         (${deliveryDeleted}, ${tenantId}, ${challengeKept}, 'sms', 'fake', 'delivered', 1, 3,
-         ${`idem-deleted-${deliveryDeleted}`}, 1, ${future}, ${old}, ${old}, ${old}, ${old})
+         ${`idem-deleted-${deliveryDeleted}`}, 1, ${future.toISOString()}, ${old.toISOString()}, ${old.toISOString()}, ${old.toISOString()}, ${old.toISOString()})
     `;
     await owner.sql`
       INSERT INTO telegram_link_tokens
         (id, tenant_id, external_ref, token_hash, expires_at, created_at)
       VALUES
-        (${randomUUID()}, ${tenantId}, 'kept', ${tokenKept}, ${future}, ${old}),
-        (${randomUUID()}, ${tenantId}, 'deleted', ${tokenDeleted}, ${old}, ${old})
+        (${randomUUID()}, ${tenantId}, 'kept', ${tokenKept}, ${future.toISOString()}, ${old.toISOString()}),
+        (${randomUUID()}, ${tenantId}, 'deleted', ${tokenDeleted}, ${old.toISOString()}, ${old.toISOString()})
     `;
     await owner.sql`
       INSERT INTO webhook_endpoints (id, tenant_id, url, secret_ciphertext)
@@ -85,11 +85,11 @@ describe.skipIf(!hasDatabase)('PostgreSQL retention and maintenance functions', 
          max_attempts, next_attempt_at, created_at, updated_at)
       VALUES
         (${webhookKept}, ${tenantId}, ${endpointId}, 'otp.verified', 'kept', '{}'::jsonb,
-         'pending', 1, 3, ${future}, ${old}, ${old}),
+         'pending', 1, 3, ${future.toISOString()}, ${old.toISOString()}, ${old.toISOString()}),
         (${webhookDeleted}, ${tenantId}, ${endpointId}, 'otp.verified', 'deleted', '{}'::jsonb,
-         'failed', 1, 3, ${old}, ${old}, ${old}),
+         'failed', 1, 3, ${old.toISOString()}, ${old.toISOString()}, ${old.toISOString()}),
         (${webhookRequeued}, ${tenantId}, ${endpointId}, 'otp.verified', 'requeued', '{}'::jsonb,
-         'delivering', 1, 3, ${old}, ${old}, ${new Date(now.getTime() - 20 * 60 * 1000)})
+         'delivering', 1, 3, ${old.toISOString()}, ${old.toISOString()}, ${new Date(now.getTime() - 20 * 60 * 1000).toISOString()})
     `;
   });
 

@@ -171,7 +171,7 @@ export class PostgresWebhookStore implements WebhookStore {
 
   async listDueTenantIds(now: Date, limit: number): Promise<string[]> {
     const rows = await this.handle.sql<{ tenant_id: string }[]>`
-      SELECT tenant_id FROM app_due_webhook_tenants(${now}, ${limit})
+      SELECT tenant_id FROM app_due_webhook_tenants(${now.toISOString()}, ${limit})
     `;
     return rows.map((row) => row.tenant_id);
   }

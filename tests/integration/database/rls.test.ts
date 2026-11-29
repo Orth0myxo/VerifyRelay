@@ -65,8 +65,8 @@ describe.skipIf(!hasDatabase)('PostgreSQL row-level security', () => {
       INSERT INTO otp_challenges
         (id, tenant_id, channel, destination, code_hash, code_length, max_attempts, expires_at)
       VALUES
-        (${challengeA}, ${tenantA}, 'sms', '+10000000001', 'hash-a', 6, 5, ${expiresAt}),
-        (${challengeB}, ${tenantB}, 'sms', '+10000000002', 'hash-b', 6, 5, ${expiresAt})
+        (${challengeA}, ${tenantA}, 'sms', '+10000000001', 'hash-a', 6, 5, ${expiresAt.toISOString()}),
+        (${challengeB}, ${tenantB}, 'sms', '+10000000002', 'hash-b', 6, 5, ${expiresAt.toISOString()})
     `;
     await owner.sql`
       INSERT INTO delivery_records
@@ -82,8 +82,8 @@ describe.skipIf(!hasDatabase)('PostgreSQL row-level security', () => {
     `;
     await owner.sql`
       INSERT INTO telegram_link_tokens (tenant_id, external_ref, token_hash, expires_at) VALUES
-        (${tenantA}, 'user-a', ${`token-a-${challengeA}`}, ${expiresAt}),
-        (${tenantB}, 'user-b', ${`token-b-${challengeB}`}, ${expiresAt})
+        (${tenantA}, 'user-a', ${`token-a-${challengeA}`}, ${expiresAt.toISOString()}),
+        (${tenantB}, 'user-b', ${`token-b-${challengeB}`}, ${expiresAt.toISOString()})
     `;
     await owner.sql`
       INSERT INTO webhook_endpoints (id, tenant_id, url, secret_ciphertext) VALUES
@@ -160,7 +160,7 @@ describe.skipIf(!hasDatabase)('PostgreSQL row-level security', () => {
         INSERT INTO otp_challenges
           (id, tenant_id, channel, destination, code_hash, code_length, max_attempts, expires_at)
         VALUES
-          (${randomUUID()}, ${tenantB}, 'sms', '+10000000003', 'hash-x', 6, 5, ${new Date()})
+          (${randomUUID()}, ${tenantB}, 'sms', '+10000000003', 'hash-x', 6, 5, ${new Date().toISOString()})
       `,
     ).rejects.toThrow(/row-level security|violates/i);
   });
