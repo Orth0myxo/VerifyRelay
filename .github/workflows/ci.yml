@@ -8,9 +8,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+
 jobs:
   verify:
+    name: Static checks and unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,28 +30,89 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm test
+      - run: npm run test:unit
       - run: npm run build
       - run: npm audit --omit=dev
 
-  container:
+  integration:
+    name: PostgreSQL and Redis integration
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: verify
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: otp
+          POSTGRES_USER: otp
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U otp -d otp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://otp@localhost:5432/otp
+      REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Generate throwaway secrets
+      - run: npm ci
+      - name: Generate throwaway test secrets
         run: |
           echo "OTP_HASH_PEPPER=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
           echo "QUEUE_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
           echo "WEBHOOK_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
-          echo "POSTGRES_PASSWORD=$(openssl rand -base64 24)" >> "$GITHUB_ENV"
-      - run: docker compose config
-      - run: docker compose build
-      - run: docker compose up -d
+      - name: Apply migrations
+        run: npm run db:migrate
+      - name: Run integration tests
+        run: npm run test:integration
+        env:
+          NODE_ENV: test
+
+  container:
+    name: Docker image and Compose validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: integration
+    env:
+      API_PORT: 127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate throwaway container secrets
+        run: |
+          echo "OTP_HASH_PEPPER=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "QUEUE_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "WEBHOOK_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+      - name: Validate Compose configuration and images
+        run: |
+          docker compose config --quiet
+          services="$(docker compose config --services | sort | tr '\n' ' ')"
+          for service in postgres redis migrate api worker; do
+            echo "$services" | grep -qw "$service" || { echo "Missing service: $service"; exit 1; }
+          done
+          images="$(docker compose config --images | sort -u)"
+          echo "$images"
+          echo "$images" | grep -q '^otp-infrastructure:local$'
+      - name: Build image
+        run: docker compose build
+      - name: Start stack
+        run: docker compose up -d
       - name: Wait for API readiness
         run: |
           for attempt in $(seq 1 60); do
@@ -53,10 +123,30 @@ jobs:
           done
           docker compose logs
           exit 1
-      - run: curl --fail http://127.0.0.1:3000/v1/health
-      - run: curl --fail http://127.0.0.1:3000/v1/metrics
-      - name: Bootstrap a tenant
-        run: docker compose exec -T api node dist/cli/bootstrap.js ci-smoke "CI Smoke"
+      - name: Verify worker process
+        run: |
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T worker node -e "process.exit(0)" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose logs worker
+          exit 1
+      - name: Run smoke checks
+        run: |
+          curl --fail http://127.0.0.1:3000/v1/health
+          curl --fail http://127.0.0.1:3000/v1/metrics
+          docker compose exec -T api node -e "if (process.getuid() === 0) process.exit(1)"
+      - name: Bootstrap a tenant without printing credentials
+        run: |
+          docker compose exec -T api node dist/cli/bootstrap.js ci-smoke "CI Smoke" > /tmp/bootstrap.json
+          grep -q '"tenantId"' /tmp/bootstrap.json
+          grep -q '"keyId"' /tmp/bootstrap.json
+          rm -f /tmp/bootstrap.json
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
       - name: Stop stack
         if: always()
         run: docker compose down -v

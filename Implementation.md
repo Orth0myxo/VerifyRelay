@@ -32,7 +32,10 @@ completed work is not repeated or reverted.
 | PostgreSQL | Not installed (deferred)                                            |
 | Redis      | Not installed (deferred)                                            |
 | Docker     | Not installed; container validation via GitHub Actions from TASK 10 |
-| GitHub     | Local git only until a remote + credentials are provided            |
+| GitHub     | Remote `Orth0myxo/otp-infrastructure`; Actions not yet observed     |
+
+Current validation session: Windows, Node `v24.18.0`, npm `11.16.0`; Docker, PostgreSQL and
+Redis are still unavailable locally.
 
 **Constraint:** the phone environment must stay lightweight. Do not add local Docker,
 Postgres or Redis as a development dependency. Integration tests run only when services
@@ -62,20 +65,21 @@ See ADRs for rationale.
 
 ## 4. Task tracker
 
-| Task    | Description                       | Status   | Notes                         |
-| ------- | --------------------------------- | -------- | ----------------------------- |
-| TASK 00 | Architecture and specification    | Complete | Docs + ADRs written           |
-| TASK 01 | Project foundation                | Complete | 19 tests; health verified     |
-| TASK 02 | Database and tenant foundation    | Complete | 59 tests; PG runtime pending  |
-| TASK 03 | Core OTP engine                   | Complete | 82 tests; PG adapter untested |
-| TASK 04 | Queue and delivery orchestration  | Complete | 123 tests; Redis/PG pending   |
-| TASK 05 | SMS provider integrations         | Complete | 160 tests; no live SMS        |
-| TASK 06 | Telegram integration              | Complete | 190 tests; no live bot        |
-| TASK 07 | External integration and webhooks | Complete | 213 tests; no live endpoint   |
-| TASK 08 | Security and monitoring           | Complete | 219 tests                     |
-| TASK 09 | Docker and deployment             | Complete | 228 tests; CI/Docker unrun    |
-| TASK 10 | Integration documentation         | Complete | OpenAPI + quickstart          |
-| TASK 11 | Final testing and audit           | Complete | Deferred integration recorded |
+| Task    | Description                        | Status                  | Notes                                                        |
+| ------- | ---------------------------------- | ----------------------- | ------------------------------------------------------------ |
+| TASK 00 | Architecture and specification     | Complete                | Docs + ADRs written                                          |
+| TASK 01 | Project foundation                 | Complete                | 19 tests; health verified                                    |
+| TASK 02 | Database and tenant foundation     | Complete                | 59 tests; PG runtime pending                                 |
+| TASK 03 | Core OTP engine                    | Complete                | 82 tests; PG adapter untested                                |
+| TASK 04 | Queue and delivery orchestration   | Complete                | 123 tests; Redis/PG pending                                  |
+| TASK 05 | SMS provider integrations          | Complete                | 160 tests; no live SMS                                       |
+| TASK 06 | Telegram integration               | Complete                | 190 tests; no live bot                                       |
+| TASK 07 | External integration and webhooks  | Complete                | 213 tests; no live endpoint                                  |
+| TASK 08 | Security and monitoring            | Complete                | 219 tests                                                    |
+| TASK 09 | Docker and deployment              | Complete                | 228 tests; CI/Docker unrun                                   |
+| TASK 10 | Integration documentation          | Complete                | OpenAPI + quickstart                                         |
+| TASK 11 | Final testing and audit            | Complete                | Deferred integration recorded                                |
+| TASK 12 | CI integration and container tests | Implemented; CI pending | Integration suite + workflow authored; not yet run on GitHub |
 
 ---
 
@@ -335,27 +339,65 @@ GitHub Actions could not run on this host.
   deferred in `docs/testing/deferred-integration-tests.md`.
 - Confirmed no stale “not wired”/“deferred to TASK 09” claims remain in `docs/`.
 
+### TASK 12 - CI integration and container validation
+
+- Added `vitest.integration.config.ts` with sequential execution and 60s test/hook timeouts;
+  integration tests live under `tests/integration/` and skip when `DATABASE_URL` or
+  `REDIS_URL` is absent.
+- Added `test:unit` and `test:integration` scripts. `vitest.config.ts` now includes only
+  `tests/unit/**/*.test.ts`.
+- Added shared integration helpers for database/Redis URLs, migrations, unique fixtures,
+  RLS role setup/teardown and tenant cleanup.
+- Added PostgreSQL integration coverage:
+  - migration checksums, idempotency, failed-migration rollback and checksum-mismatch refusal;
+  - RLS cross-tenant read/write isolation and API-key lookup isolation using a non-owner
+    `NOLOGIN` role via `SET ROLE`;
+  - tenant, API key, challenge, delivery, Telegram, webhook and maintenance adapters;
+  - retention deletes, pending retention, stale webhook lease requeue and due-tenant lookup.
+- Added Redis integration coverage for atomic rate limiting, shared counters, window reset,
+  BullMQ enqueue/process, delayed retry, job-id deduplication and dead-letter handling.
+- Added an API integration flow using Postgres stores, Redis rate limiting, BullMQ and a fake
+  provider: request, worker acceptance, verify, destination `RATE_LIMITED`, and tenant
+  isolation. Cross-tenant verify returns HTTP `200` with `data.status: "not_found"`; the test
+  asserts the actual behavior.
+- Added `tests/unit/modules/providers/replay-guard.test.ts` documenting the in-memory replay
+  guard and its cross-instance limitation.
+- Rewrote `.github/workflows/ci.yml` as sequential `verify` -> `integration` -> `container`
+  jobs with npm caching, concurrency cancellation, timeouts and throwaway secrets. The
+  integration job runs PostgreSQL 16 and Redis 7 services, applies migrations, then runs the
+  integration suite. The container job validates Compose services/images, builds and starts
+  the stack, checks readiness/health/metrics and worker process, verifies non-root execution,
+  runs a credential-redacted bootstrap smoke check, prints logs on failure and tears down.
+- Updated `docs/testing/deferred-integration-tests.md` to record implemented coverage, CI
+  commands, remaining live-provider gaps and the Compose owner-role limitation.
+
+Verified locally after the changes: `typecheck`, `lint`, `test:unit` (231/231),
+`prettier --check --end-of-line auto .`, `build`, and `npm audit --omit=dev` (0
+vulnerabilities). PostgreSQL, Redis and Docker integration tests have not run locally; the
+GitHub Actions workflow has not yet been observed.
+
 ---
 
 ## 6. Next task
 
-No implementation task remains. Operational validation requires external services:
+Implementation is complete. Remaining validation is CI execution plus live-provider and
+production-role checks:
 
 - PostgreSQL 16+ for migrations `0001`–`0005`, RLS checks, Postgres stores and retention.
 - Redis 7+ for rate limiting, BullMQ delivery jobs and the worker.
 - Live/sandbox Termii and Africa's Talking credentials for real SMS and callbacks.
 - A Telegram bot token and public HTTPS webhook for linking/delivery.
 - A public HTTPS receiver for outbound webhook tests.
-- Docker/Compose for container validation; CI is configured but has not run here.
+- Docker/Compose for container validation; CI is configured but has not yet been observed.
 
 ---
 
 ## 7. Next steps
 
-1. Provision PostgreSQL and run `npm run db:migrate`; execute the deferred database tests.
-2. Provision Redis and run the API + worker; execute queue/retry/outbox tests.
-3. Supply provider and Telegram credentials only when real delivery testing is approved.
-4. Run the GitHub Actions workflow once a remote is configured.
+1. Commit and push the integration suite/workflow, then observe the GitHub Actions run.
+2. Fix CI failures; merge only after `verify`, `integration` and `container` are green.
+3. Provision PostgreSQL with a non-owner runtime role for production-like RLS validation.
+4. Supply provider and Telegram credentials only when real delivery testing is approved.
 5. Keep this log updated after every change.
 
 ---
@@ -364,8 +406,13 @@ No implementation task remains. Operational validation requires external service
 
 - Docker is not installed on the development host. The Dockerfile, Compose stack and CI
   container job are authored but have not been executed locally; validate in GitHub Actions.
-- Integration tests are deferred until PG/Redis are supplied; unit tests are mandatory.
-- No GitHub remote configured yet; commits are local until credentials are provided.
+- Integration tests are implemented and run in CI when PostgreSQL/Redis are supplied. They
+  have not run locally and CI has not yet been observed; unit tests remain mandatory.
+- The GitHub remote exists, but the Actions workflow has not yet run. Do not claim CI passed
+  until the workflow is observed.
+- Compose runs the API and worker as the migration owner. RLS tests use a separate non-owner
+  role via `SET ROLE`; production must use a non-owner runtime role.
+- Cross-tenant OTP verification returns HTTP `200` with `data.status: "not_found"`, not `404`.
 - Real SMS testing is budget-capped (₦5,000) and must not be treated as proof of delivery
   unless provider delivery receipts are recorded.
 - npm's optional-dependency bug omitted `@rollup/rollup-linux-arm64-gnu` and
@@ -378,8 +425,8 @@ No implementation task remains. Operational validation requires external service
   stable.
 - Do not pipe npm output to `tail` in this shell; the stream stays open and the command
   hangs. Run scripts directly.
-- TASK 02–09 Postgres adapters and migrations `0001`–`0005` are typechecked and statically
-  tested but have not been executed against a live PostgreSQL instance. Run
+- TASK 02–09 Postgres adapters and migrations `0001`–`0005` are covered by the integration
+  suite, but that suite has not run locally and CI has not yet been observed. Run
   `npm run db:migrate` once a database is available.
 - Migrations are handwritten SQL with a checksum runner; `drizzle-kit` is intentionally not
   a dependency. Keep `schema.ts` and `migrations/*.sql` in sync manually.
@@ -387,17 +434,18 @@ No implementation task remains. Operational validation requires external service
   migrations as the owner and use a separate non-owner role at runtime.
 - The `api_keys_lookup` RLS policy relies on `app.api_key_id` being set per transaction;
   `withApiKeyLookup` does this before the auth query.
-- `PostgresChallengeStore` and `PostgresDeliveryStore` are typechecked and exercised only
-  through the in-memory adapters; run them against a live database before relying on them.
+- `PostgresChallengeStore` and `PostgresDeliveryStore` are covered by
+  `tests/integration/database/stores.test.ts`; CI is configured to run them but has not yet
+  been observed.
   Apply migrations `0002`–`0005` before starting against an existing `0001` database.
 - `OtpService.requestOtp` invalidates prior active challenges and then inserts the new one as
   two store calls. A failure between them can leave the recipient without an active
   challenge; the API layer does not wrap them in a transaction.
 - Resend reuses the challenge id; stale queued jobs are suppressed by `codeVersion` and marked
   `expired` / `code_superseded`. The engine does not cancel queue jobs.
-- `RedisRateLimiter`, `BullMQDeliveryQueue` and `createBullMQDeliveryWorker` are typechecked
-  but have not run against a live Redis instance. The in-memory limiter/queue remain the
-  tested implementations.
+- `RedisRateLimiter`, `BullMQDeliveryQueue` and `createBullMQDeliveryWorker` are covered by
+  `tests/integration/redis/`; CI is configured to run them but has not yet been observed.
+  The in-memory limiter/queue remain the locally tested implementations.
 - Delivery jobs are AES-256-GCM encrypted before entering Redis. `QUEUE_ENCRYPTION_KEY` must
   be shared by API and worker; rotating or losing it strands queued jobs. It is enforced at
   composition time.
@@ -414,8 +462,9 @@ No implementation task remains. Operational validation requires external service
 - Telegram bot updates are linking events, not delivery receipts. `TelegramProvider`
   validates the webhook secret but returns `null`; `TelegramWebhookService` owns `/start`
   handling. There is no Telegram delivery-status reconciliation.
-- Outbound webhook routes and the outbox worker are wired, but Postgres `WebhookStore` is
-  typechecked only and no live customer endpoint has been called.
+- Outbound webhook routes and the outbox worker are wired. Postgres `WebhookStore` is covered
+  by `tests/integration/database/stores.test.ts`, but no live customer endpoint has been
+  called and CI has not yet been observed.
 - `WEBHOOK_ENCRYPTION_KEY` must be stable; losing it makes stored endpoint secrets
   undecryptable. Endpoint secret rotation requires creating a new endpoint.
 - The worker reaps webhook rows stuck in `delivering` after 10 minutes. Event type schemas
@@ -428,7 +477,8 @@ No implementation task remains. Operational validation requires external service
 - ADR 0009 named OpenTelemetry. TASK 08 uses a lightweight Prometheus registry/endpoint
   instead; OTel SDK/exporter integration and delivery/queue/provider metrics remain deferred.
 - Retention defaults are documented in `docs/security/retention.md`; the worker runs the
-  scheduled cleanup, but the functions have not been executed against PostgreSQL.
+  scheduled cleanup, and the functions are covered by
+  `tests/integration/database/retention.test.ts`, but CI has not yet been observed.
 - `WORKER_CONCURRENCY`, `WEBHOOK_WORKER_INTERVAL_SECONDS` and `RETENTION_INTERVAL_SECONDS`
   are read directly from `process.env` in the worker rather than validated by `envSchema`.
   Validate them before production tuning.

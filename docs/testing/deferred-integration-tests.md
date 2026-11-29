@@ -1,47 +1,71 @@
 # Deferred integration tests
 
-These tests are implemented or specified but cannot run on the lightweight development host
-because PostgreSQL, Redis, Docker, public HTTPS callbacks or provider credentials are absent.
-They must run before production sign-off. Unit tests and static checks already pass locally.
+Integration tests are implemented under `tests/integration/` but still require PostgreSQL 16+,
+Redis 7+, or Docker. They skip locally when the required environment variables are absent.
+GitHub Actions supplies those services; live provider, Telegram and public callback tests
+remain deferred until credentials and approved endpoints exist.
 
-## Matrix
+## Automated coverage
 
-| Area                      | Test to run                                                                                                                               | Why deferred          | Exact requirements                                                                             |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------- |
-| Migrations and RLS        | Apply `0001`–`0005`, then verify every tenant table rejects cross-tenant reads and that `api_keys_lookup` works                           | No PostgreSQL         | PostgreSQL 16+, owner role for migrations, non-owner runtime role                              |
-| Postgres stores           | Exercise `PostgresTenantStore`, `ApiKeyStore`, `ChallengeStore`, `DeliveryStore`, `TelegramLinkStore`, `WebhookStore`, `MaintenanceStore` | No PostgreSQL         | Same database, migrations applied, RLS runtime role                                            |
-| Retention functions       | Insert terminal rows older than the cutoffs, run the worker retention job, confirm deletes and stale-lease requeue                        | No PostgreSQL         | PostgreSQL 16+, migration `0005`, a terminal delivery/challenge fixture                        |
-| Redis rate limiter        | Concurrent `INCR`/`PEXPIRE` behavior and window reset                                                                                     | No Redis              | Redis 7+, `REDIS_URL`                                                                          |
-| BullMQ queue/worker       | Enqueue, process, retry, dead-letter and delayed retry                                                                                    | No Redis              | Redis 7+, `REDIS_URL`, worker process                                                          |
-| API + database            | OTP request/verify/resend through HTTP with Postgres stores                                                                               | No PostgreSQL         | `DATABASE_URL`, `OTP_HASH_PEPPER`, `QUEUE_ENCRYPTION_KEY`, a configured provider               |
-| API + Redis               | Same flow with `RedisRateLimiter` and `BullMQDeliveryQueue`                                                                               | No Redis              | `REDIS_URL`, worker running                                                                    |
-| Termii send               | Success, 429/5xx retry, 4xx permanent, timeout `unknown`                                                                                  | No account            | `TERMII_API_KEY`, `TERMII_SENDER_ID`, sandbox/live approval                                    |
-| Termii callback           | Signature accept/reject, stale event, duplicate event                                                                                     | No account/public URL | `TERMII_WEBHOOK_SECRET`, public HTTPS callback URL                                             |
-| Africa's Talking send     | Success, retry/permanent classification, timeout                                                                                          | No account            | `AFRICASTALKING_API_KEY`, `AFRICASTALKING_USERNAME`, sandbox                                   |
-| Africa's Talking callback | Signature accept/reject, stale/duplicate event                                                                                            | No account/public URL | `AFRICASTALKING_WEBHOOK_SECRET`, public HTTPS callback URL                                     |
-| Telegram linking          | `/start` deep link, single-use token, chat conflict, revoke                                                                               | No bot                | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`, public HTTPS webhook |
-| Telegram delivery         | OTP send to linked chat, blocked bot, 429 `retry_after`                                                                                   | No bot                | Same bot plus a real private chat                                                              |
-| Outbound webhook          | Endpoint create, signature, 2xx, 408/429/5xx retry, 4xx permanent, SSRF blocks                                                            | No receiver           | Public HTTPS receiver, `WEBHOOK_ENCRYPTION_KEY`, optional allowlist                            |
-| Webhook outbox            | Due claim, stale `delivering` requeue, fan-out idempotency                                                                                | No PostgreSQL/worker  | PostgreSQL 16+, Redis 7+, worker                                                               |
-| Container build           | Multi-stage image builds and runs as non-root                                                                                             | No Docker             | Docker Engine 24+, Compose v2                                                                  |
-| Compose stack             | PostgreSQL/Redis health, migration gate, API readiness, worker startup                                                                    | No Docker             | Same; CI workflow covers this                                                                  |
-| Full end-to-end           | Request OTP, receive SMS/Telegram, verify, receive outbound webhook                                                                       | No providers/Docker   | All above plus a real destination and callback receiver                                        |
+The CI workflow (`.github/workflows/ci.yml`) runs three sequential jobs:
+
+1. `verify`: format, lint, typecheck, unit tests, build and production dependency audit.
+2. `integration`: PostgreSQL 16 and Redis 7 service containers, generated throwaway secrets,
+   `npm run db:migrate`, then `npm run test:integration`.
+3. `container`: Compose configuration assertions, image build, stack startup, API
+   readiness/health/metrics, non-root check, credential-redacted bootstrap smoke check, and
+   teardown.
+
+CI never uses real provider credentials, sends no real SMS/Telegram messages and does not
+deploy the service. The container job binds the API to `127.0.0.1:3000`.
 
 ## Commands once services exist
 
 ```bash
 export DATABASE_URL=postgres://otp:otp@localhost:5432/otp
 export REDIS_URL=redis://localhost:6379
-export OTP_HASH_PEPPER='replace-with-32-bytes'
+export OTP_HASH_PEPPER='replace-with-at-least-16-characters'
 export QUEUE_ENCRYPTION_KEY='<base64url 32 bytes>'
 export WEBHOOK_ENCRYPTION_KEY='<base64url 32 bytes>'
 npm run db:migrate
-npm run dev
-npm run worker
-npm test
+npm run test:unit
+npm run test:integration
 docker compose up -d --build
 ```
 
-Integration tests should be added under `tests/integration/` with an explicit skip when the
-required environment variables are absent. Do not present sandbox or simulated delivery as
-proof of real delivery.
+The integration tests call `runMigrations()` themselves, but running `npm run db:migrate`
+first matches the CI path and makes failures easier to diagnose.
+
+## Matrix
+
+| Area                      | Coverage                                                                                                                                               | Why deferred locally  | Requirements                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- | ---------------------------------------------------------------------------------------------- |
+| Migrations and RLS        | `tests/integration/database/migrations.test.ts`, `rls.test.ts`: checksums, failed-migration rollback, cross-tenant reads, write denial, API-key lookup | No PostgreSQL         | PostgreSQL 16+, owner role for migrations, non-owner runtime role                              |
+| Postgres stores           | `tests/integration/database/stores.test.ts`: tenant, API key, challenge, delivery, Telegram, webhook and maintenance adapters                          | No PostgreSQL         | Migrations applied; owner connection for setup                                                 |
+| Retention functions       | `tests/integration/database/retention.test.ts`: terminal-row deletes, pending retention, stale webhook lease requeue, due-tenant lookup                | No PostgreSQL         | PostgreSQL 16+, migration `0005`, fixture rows                                                 |
+| Redis rate limiter        | `tests/integration/redis/rate-limiter.test.ts`: limits, concurrent atomicity, shared counters, window reset                                            | No Redis              | Redis 7+, `REDIS_URL`                                                                          |
+| BullMQ queue/worker       | `tests/integration/redis/bullmq.test.ts`: enqueue, process, delayed retry, job-id deduplication, dead-letter                                           | No Redis              | Redis 7+, `REDIS_URL`, PostgreSQL for delivery records                                         |
+| API + database + Redis    | `tests/integration/api/otp-flow.test.ts`: request, worker acceptance, verify, destination rate limit, cross-tenant isolation                           | No PostgreSQL/Redis   | `DATABASE_URL`, `REDIS_URL`, encryption keys, fake provider                                    |
+| Container build           | CI `container` job: multi-stage image builds and runs as non-root                                                                                      | No Docker             | Docker Engine 24+, Compose v2                                                                  |
+| Compose stack             | CI `container` job: PostgreSQL/Redis health, migration gate, API readiness, worker startup, health/metrics/bootstrap smoke                             | No Docker             | Same as above; throwaway secrets                                                               |
+| Termii send               | Success, 429/5xx retry, 4xx permanent, timeout `unknown`                                                                                               | No account            | `TERMII_API_KEY`, `TERMII_SENDER_ID`, sandbox/live approval                                    |
+| Termii callback           | Signature accept/reject, stale event, duplicate event                                                                                                  | No account/public URL | `TERMII_WEBHOOK_SECRET`, public HTTPS callback URL                                             |
+| Africa's Talking send     | Success, retry/permanent classification, timeout                                                                                                       | No account            | `AFRICASTALKING_API_KEY`, `AFRICASTALKING_USERNAME`, sandbox                                   |
+| Africa's Talking callback | Signature accept/reject, stale/duplicate event                                                                                                         | No account/public URL | `AFRICASTALKING_WEBHOOK_SECRET`, public HTTPS callback URL                                     |
+| Telegram linking          | `/start` deep link, single-use token, chat conflict, revoke                                                                                            | No bot                | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`, public HTTPS webhook |
+| Telegram delivery         | OTP send to linked chat, blocked bot, 429 `retry_after`                                                                                                | No bot                | Same bot plus a real private chat                                                              |
+| Outbound webhook          | Endpoint create, signature, 2xx, 408/429/5xx retry, 4xx permanent, SSRF blocks                                                                         | No receiver           | Public HTTPS receiver, `WEBHOOK_ENCRYPTION_KEY`, optional allowlist                            |
+| Webhook outbox            | Due claim, stale `delivering` requeue, fan-out idempotency                                                                                             | No PostgreSQL/worker  | PostgreSQL 16+, Redis 7+, worker                                                               |
+| Full end-to-end           | Request OTP, receive SMS/Telegram, verify, receive outbound webhook                                                                                    | No providers/Docker   | All above plus a real destination and callback receiver                                        |
+
+## Known gaps
+
+- The Compose stack runs the API and worker as the migration owner. RLS integration tests use
+  a separate non-owner role via `SET ROLE`; production must use a non-owner runtime role.
+- Cross-tenant OTP verification returns HTTP `200` with `data.status: "not_found"` because the
+  route returns business outcomes in the success envelope. It does not return `404`.
+- The provider replay guard is in-memory per process. Multi-instance deployments need a shared
+  store for cross-instance replay protection.
+- CI coverage has not yet been observed on GitHub Actions. Local execution of PostgreSQL,
+  Redis and Docker remains unavailable.
+- Sandbox or simulated delivery is never proof of real-world delivery.
