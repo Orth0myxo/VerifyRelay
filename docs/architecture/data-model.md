@@ -3,7 +3,9 @@
 The PostgreSQL schema is defined twice and must be kept in sync:
 
 - `src/infrastructure/database/schema.ts` — Drizzle ORM schema used by adapters.
-- `migrations/0001_init.sql` — authoritative DDL, constraints, indexes and RLS policies.
+- `migrations/*.sql` — authoritative DDL, constraints, indexes and RLS policies.
+  `0001_init.sql` creates the schema; later files are additive and never edited after being
+  applied.
 
 There is no `drizzle-kit` dependency; migrations are plain SQL applied by
 `npm run db:migrate`.
@@ -50,9 +52,13 @@ SECURITY` is set).
 
 - `id` — 128-bit opaque challenge id (not sequential).
 - `code_hash` — keyed HMAC of `challengeId:code`; plaintext is never stored.
+- `code_version` — starts at 1 and increments on each resend; delivery jobs carry the version
+  so stale codes are suppressed. Added by `migrations/0003_delivery_orchestration.sql`.
 - `expires_at` — computed at generation; delivery delay never extends it.
 - `attempts` / `max_attempts` — verification attempt limits.
 - `resend_count` — resend accounting.
+- `last_resent_at` — timestamp of the most recent send; drives the resend cooldown.
+  Added by `migrations/0002_challenge_last_resent_at.sql`.
 - `status` — `pending`, `verified`, `expired`, `invalidated`, `locked`.
 
 ### `delivery_records`
@@ -60,9 +66,15 @@ SECURITY` is set).
 - `state` — `queued`, `processing`, `accepted`, `sent`, `delivered`, `failed`, `expired`,
   `unknown`. Provider acceptance is not delivery.
 - Timestamps at each stage (`request_at`, `queued_at`, `processing_at`,
-  `provider_request_at`, `provider_accepted_at`, `delivered_at`) localize latency.
+  `provider_request_at`, `provider_accepted_at`, `sent_at`, `delivered_at`) localize latency.
 - `idempotency_key` is unique to prevent duplicate sends.
 - `provider_message_id` enables status reconciliation and webhook matching.
+- `code_version` — challenge version this delivery belongs to; used to suppress superseded
+  resend codes.
+- `code_expires_at` — code expiry copied at enqueue time for a cheap worker-side check.
+- `max_attempts` / `next_attempt_at` — retry budget and scheduled backoff.
+- The code and destination are **not** stored; they travel only inside the encrypted queue
+  payload.
 
 ### `api_keys`
 
@@ -75,7 +87,7 @@ SECURITY` is set).
 
 Phone numbers (`otp_challenges.destination`), Telegram chat ids and customer account
 references are personal data. Collect only what is required to deliver and verify a
-challenge. Retention and deletion policies are finalized in TASK 08.
+challenge. Retention and deletion policies are defined in `docs/security/retention.md`.
 
 ## Migration workflow
 
@@ -90,5 +102,6 @@ and refuses to continue if an applied file changed. Add new files as
 ## Deferred
 
 PostgreSQL integration tests are not yet run because no database is available on the
-development host. Once supplied, verify: migrations apply cleanly, RLS blocks cross-tenant
-reads, and the auth lookup works through `withApiKeyLookup`.
+development host. Once supplied, verify: migrations `0001`–`0005` apply cleanly, RLS blocks
+cross-tenant reads, the auth lookup works through `withApiKeyLookup`, and
+`PostgresDeliveryStore` state transitions behave like the in-memory adapter.

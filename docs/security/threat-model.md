@@ -28,6 +28,8 @@ architecture must provide. Detailed audits occur in TASK 08.
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | OTP brute force               | Attempt limits, per-account/destination/IP rate limits, short expiry, temporary blocking |
 | OTP interception in DB        | Store keyed HMAC only; pepper outside DB; constant-time compare                          |
+| OTP interception in queue     | AES-256-GCM encrypted job payloads; key outside Redis; destination also encrypted        |
+| Stale resend delivery         | `codeVersion` on challenge/job; worker suppresses superseded codes                       |
 | OTP leakage via logs          | Redaction; never log codes or provider payload secrets                                   |
 | API key theft                 | Hash at rest, show once, revoke/rotate, scoped permissions                               |
 | Cross-tenant access           | `tenant_id` scoping in repositories + PostgreSQL RLS                                     |
@@ -39,7 +41,7 @@ architecture must provide. Detailed audits occur in TASK 08.
 | Enumeration of challenges     | Opaque 128-bit IDs; uniform error responses                                              |
 | Queue flooding / abuse        | Tenant quotas, rate limits, idempotent enqueue                                           |
 | Sensitive data retention      | Minimize PII; configurable retention; avoid message bodies                               |
-| Webhook SSRF (customer URLs)  | Allowlist/validation of outbound URLs in TASK 07                                         |
+| Webhook SSRF (customer URLs)  | HTTPS-only, private-IP/DNS checks, no redirects, optional allowlist (TASK 07)            |
 | Dependency compromise         | Lockfile, pinned versions, CI audit in TASK 10                                           |
 
 ## Non-negotiable invariants
@@ -54,5 +56,7 @@ architecture must provide. Detailed audits occur in TASK 08.
 ## Open items
 
 - Confirm Termii and Africa's Talking webhook signature mechanisms from official docs.
-- Define outbound webhook URL validation and retry policy (TASK 07).
-- Define data retention defaults and deletion workflow (TASK 08).
+- Outbound webhook URL validation, retry policy and the stuck-delivery reaper are implemented
+  (TASK 07/09); a network egress policy remains a deployment concern.
+- Retention defaults and deletion/rotation procedures are defined in
+  [retention.md](./retention.md); the worker runs the scheduled cleanup.

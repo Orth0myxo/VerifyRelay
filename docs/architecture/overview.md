@@ -121,7 +121,7 @@ initial adapter is PostgreSQL.
 - Every request carries a request ID echoed in responses.
 - Delivery records capture request, queue-insert, processing, provider-request,
   provider-acceptance and delivery timestamps to localize delays.
-- OpenTelemetry metrics/traces added in TASK 08.
+- Prometheus metrics are exposed at `/v1/metrics`; OTel exporter/tracing is deferred.
 
 ## 9. Environment constraints
 

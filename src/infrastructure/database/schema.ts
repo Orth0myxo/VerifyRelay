@@ -101,9 +101,11 @@ export const otpChallenges = pgTable(
     destination: text('destination').notNull(),
     codeHash: text('code_hash').notNull(),
     codeLength: integer('code_length').notNull(),
+    codeVersion: integer('code_version').notNull().default(1),
     attempts: integer('attempts').notNull().default(0),
     maxAttempts: integer('max_attempts').notNull(),
     resendCount: integer('resend_count').notNull().default(0),
+    lastResentAt: timestamp('last_resent_at', { withTimezone: true, mode: 'date' }),
     status: challengeStatusEnum('status').notNull().default('pending'),
     expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
     verifiedAt: timestamp('verified_at', { withTimezone: true, mode: 'date' }),
@@ -133,6 +135,10 @@ export const deliveryRecords = pgTable(
     providerMessageId: text('provider_message_id'),
     state: deliveryStateEnum('state').notNull().default('queued'),
     attempt: integer('attempt').notNull().default(1),
+    maxAttempts: integer('max_attempts').notNull().default(3),
+    codeVersion: integer('code_version').notNull().default(1),
+    codeExpiresAt: timestamp('code_expires_at', { withTimezone: true, mode: 'date' }),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true, mode: 'date' }),
     idempotencyKey: text('idempotency_key').notNull().unique(),
     requestAt: timestamp('request_at', { withTimezone: true, mode: 'date' }),
     queuedAt: timestamp('queued_at', { withTimezone: true, mode: 'date' }),
@@ -142,6 +148,7 @@ export const deliveryRecords = pgTable(
       withTimezone: true,
       mode: 'date',
     }),
+    sentAt: timestamp('sent_at', { withTimezone: true, mode: 'date' }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true, mode: 'date' }),
     failureCode: text('failure_code'),
     failureReason: text('failure_reason'),
@@ -190,4 +197,67 @@ export const telegramLinkTokens = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (table) => [index('telegram_link_tokens_expires_idx').on(table.expiresAt)],
+);
+
+export const webhookEndpointStatusEnum = pgEnum('webhook_endpoint_status', ['active', 'disabled']);
+
+export const webhookDeliveryStatusEnum = pgEnum('webhook_delivery_status', [
+  'pending',
+  'delivering',
+  'delivered',
+  'failed',
+]);
+
+export const webhookEndpoints = pgTable(
+  'webhook_endpoints',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    description: text('description'),
+    secretCiphertext: text('secret_ciphertext').notNull(),
+    status: webhookEndpointStatusEnum('status').notNull().default('active'),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('webhook_endpoints_tenant_url_idx').on(table.tenantId, table.url),
+    index('webhook_endpoints_tenant_status_idx').on(table.tenantId, table.status),
+  ],
+);
+
+export const webhookDeliveries = pgTable(
+  'webhook_deliveries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    endpointId: uuid('endpoint_id')
+      .notNull()
+      .references(() => webhookEndpoints.id, { onDelete: 'cascade' }),
+    eventType: text('event_type').notNull(),
+    eventKey: text('event_key').notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    status: webhookDeliveryStatusEnum('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .defaultNow(),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    uniqueIndex('webhook_deliveries_event_idx').on(
+      table.tenantId,
+      table.endpointId,
+      table.eventKey,
+    ),
+    index('webhook_deliveries_due_idx').on(table.tenantId, table.status, table.nextAttemptAt),
+  ],
 );

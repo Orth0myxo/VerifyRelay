@@ -42,8 +42,8 @@ export function conflict(message: string): AppError {
   return new AppError(ErrorCodes.CONFLICT, message, 409);
 }
 
-export function rateLimited(message = 'Too many requests'): AppError {
-  return new AppError(ErrorCodes.RATE_LIMITED, message, 429);
+export function rateLimited(message = 'Too many requests', details?: unknown): AppError {
+  return new AppError(ErrorCodes.RATE_LIMITED, message, 429, { details });
 }
 
 export function internal(message = 'Internal server error', cause?: unknown): AppError {

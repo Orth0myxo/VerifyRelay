@@ -1,0 +1,300 @@
+openapi: 3.1.0
+info:
+  title: OTP Infrastructure API
+  version: 0.1.0
+  description: Tenant-authenticated OTP request, verification, Telegram linking and webhook management.
+servers:
+  - url: http://localhost:3000
+security:
+  - bearerAuth: []
+paths:
+  /v1/otp/request:
+    post:
+      summary: Request an OTP
+      operationId: requestOtp
+      tags: [OTP]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel]
+              properties:
+                channel: { type: string, enum: [sms, telegram] }
+                destination: { type: string, maxLength: 128 }
+                externalRef: { type: string, maxLength: 128 }
+                provider: { type: string, maxLength: 64 }
+      responses:
+        '201': { $ref: '#/components/responses/OtpRequest' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /v1/otp/resend:
+    post:
+      summary: Resend an OTP for an existing challenge
+      operationId: resendOtp
+      tags: [OTP]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challengeId]
+              properties:
+                challengeId: { type: string, maxLength: 128 }
+      responses:
+        '200': { $ref: '#/components/responses/OtpRequest' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /v1/otp/verify:
+    post:
+      summary: Verify an OTP
+      operationId: verifyOtp
+      tags: [OTP]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challengeId, code]
+              properties:
+                challengeId: { type: string, maxLength: 128 }
+                code: { type: string, pattern: '^[0-9]{4,10}$' }
+      responses:
+        '200': { $ref: '#/components/responses/Verify' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/telegram/links:
+    post:
+      summary: Create a Telegram link token
+      operationId: createTelegramLink
+      tags: [Telegram]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [externalRef]
+              properties:
+                externalRef: { type: string, maxLength: 128 }
+      responses:
+        '201': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /v1/telegram/links/{externalRef}:
+    delete:
+      summary: Revoke a Telegram link
+      operationId: revokeTelegramLink
+      tags: [Telegram]
+      parameters:
+        - name: externalRef
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/webhooks/telegram:
+    post:
+      summary: Telegram bot update webhook
+      operationId: telegramWebhook
+      tags: [Webhooks]
+      security: []
+      parameters:
+        - name: X-Telegram-Bot-Api-Secret-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/webhooks/providers/{provider}:
+    post:
+      summary: Provider delivery-status webhook
+      operationId: providerWebhook
+      tags: [Webhooks]
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [termii, africastalking] }
+        - name: tenantId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/webhooks/endpoints:
+    get:
+      summary: List active outbound webhook endpoints
+      operationId: listWebhookEndpoints
+      tags: [Webhooks]
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Create an outbound webhook endpoint
+      operationId: createWebhookEndpoint
+      tags: [Webhooks]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+                description: { type: string, maxLength: 200 }
+                secret: { type: string, minLength: 16, maxLength: 256 }
+      responses:
+        '201': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /v1/webhooks/endpoints/{endpointId}:
+    delete:
+      summary: Disable an outbound webhook endpoint
+      operationId: disableWebhookEndpoint
+      tags: [Webhooks]
+      parameters:
+        - name: endpointId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/health:
+    get:
+      summary: Liveness
+      operationId: health
+      tags: [Operations]
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+  /v1/ready:
+    get:
+      summary: Readiness
+      operationId: ready
+      tags: [Operations]
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/metrics:
+    get:
+      summary: Prometheus metrics
+      operationId: metrics
+      tags: [Operations]
+      security: []
+      responses:
+        '200':
+          description: Prometheus text exposition
+          content:
+            text/plain:
+              schema: { type: string }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  responses:
+    Success:
+      description: Success envelope
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [success, data, requestId]
+            properties:
+              success: { type: boolean, const: true }
+              data: {}
+              requestId: { type: string }
+    Error:
+      description: Error envelope
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [success, error, requestId]
+            properties:
+              success: { type: boolean, const: false }
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  details: {}
+              requestId: { type: string }
+    OtpRequest:
+      description: Challenge created and delivery queued
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [success, data, requestId]
+            properties:
+              success: { type: boolean, const: true }
+              data:
+                type: object
+                required: [challengeId, channel, status, expiresAt, delivery]
+                properties:
+                  challengeId: { type: string }
+                  channel: { type: string, enum: [sms, telegram] }
+                  destination: { type: string }
+                  status: { type: string }
+                  expiresAt: { type: string, format: date-time }
+                  delivery:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      state: { type: string }
+                      provider: { type: string }
+              requestId: { type: string }
+    Verify:
+      description: Verification business result
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: { type: boolean, const: true }
+              data:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      [verified, invalid, expired, locked, invalidated, already_verified, not_found]
+                  challengeId: { type: string }
+                  verifiedAt: { type: string, format: date-time }
+                  attemptsRemaining: { type: integer }
+              requestId: { type: string }

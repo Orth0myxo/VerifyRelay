@@ -56,25 +56,26 @@ See ADRs for rationale.
 | Telegram         | Deep-link linking, single-use tokens, chat-ID delivery        | 0007 |
 | Testing          | Unit first; integration deferred until services supplied      | 0008 |
 | Observability    | Pino structured logs; OpenTelemetry in TASK 08                | 0009 |
+| Delivery jobs    | AES-256-GCM payloads; `codeVersion` suppresses stale resends  | 0011 |
 
 ---
 
 ## 4. Task tracker
 
-| Task    | Description                      | Status   | Notes                        |
-| ------- | -------------------------------- | -------- | ---------------------------- |
-| TASK 00 | Architecture and specification   | Complete | Docs + ADRs written          |
-| TASK 01 | Project foundation               | Complete | 19 tests; health verified    |
-| TASK 02 | Database and tenant foundation   | Complete | 59 tests; PG runtime pending |
-| TASK 03 | Core OTP engine                  | Pending  |                              |
-| TASK 04 | Queue and delivery orchestration | Pending  | Needs Redis (deferred)       |
-| TASK 05 | SMS provider integrations        | Pending  |                              |
-| TASK 06 | Telegram integration             | Pending  |                              |
-| TASK 07 | External database integration    | Pending  |                              |
-| TASK 08 | Security and monitoring          | Pending  |                              |
-| TASK 09 | Docker and deployment            | Pending  |                              |
-| TASK 10 | Integration documentation        | Pending  | CI container validation      |
-| TASK 11 | Final testing and audit          | Pending  |                              |
+| Task    | Description                       | Status   | Notes                         |
+| ------- | --------------------------------- | -------- | ----------------------------- |
+| TASK 00 | Architecture and specification    | Complete | Docs + ADRs written           |
+| TASK 01 | Project foundation                | Complete | 19 tests; health verified     |
+| TASK 02 | Database and tenant foundation    | Complete | 59 tests; PG runtime pending  |
+| TASK 03 | Core OTP engine                   | Complete | 82 tests; PG adapter untested |
+| TASK 04 | Queue and delivery orchestration  | Complete | 123 tests; Redis/PG pending   |
+| TASK 05 | SMS provider integrations         | Complete | 160 tests; no live SMS        |
+| TASK 06 | Telegram integration              | Complete | 190 tests; no live bot        |
+| TASK 07 | External integration and webhooks | Complete | 213 tests; no live endpoint   |
+| TASK 08 | Security and monitoring           | Complete | 219 tests                     |
+| TASK 09 | Docker and deployment             | Complete | 228 tests; CI/Docker unrun    |
+| TASK 10 | Integration documentation         | Complete | OpenAPI + quickstart          |
+| TASK 11 | Final testing and audit           | Complete | Deferred integration recorded |
 
 ---
 
@@ -123,34 +124,246 @@ returning HTTP 200 from `/v1/health` and `/v1/ready`.
 Verified: `typecheck`, `lint`, `format:check`, `build`, `test` (59/59); live readiness
 returns 200 without a database and 503 when a configured database is unreachable.
 
+### TASK 03 — Core OTP engine
+
+- Secure numeric OTP generation (4–10 digits) and 128-bit opaque challenge ids.
+- HMAC-SHA256 hashing over `challengeId:code` with an external pepper; constant-time
+  verification; the service refuses a pepper shorter than 16 characters.
+- `ChallengeStore` interface with in-memory and Postgres adapters.
+- `OtpService` request/verify/resend lifecycle:
+  - request invalidates prior pending challenges for the same recipient;
+  - verify enforces expiry, attempt limits, status transitions and single use;
+  - resend reuses the challenge id, rotates the hash, resets attempts, extends expiry and
+    enforces cooldown/max resends.
+- `RateLimiter` interface with an in-memory adapter and hashed cache keys; per-destination,
+  per-tenant and per-challenge defaults.
+- `last_resent_at` column added via `migrations/0002_challenge_last_resent_at.sql` and
+  `schema.ts`.
+- `rateLimited()` now accepts structured `details` (used for `retryAfterSeconds`).
+- 23 new unit tests (82 total) covering generation, hashing, invalidation, verification,
+  locking, expiry, resend rotation/cooldown/limits, tenant isolation, rate limits, policy
+  mapping and input validation.
+- Engine documentation in `docs/architecture/otp-engine.md`; data-model notes updated.
+
+Verified: `typecheck`, `lint`, `format:check`, `build`, `test` (82/82). The Postgres
+challenge adapter is typechecked only; it has not run against a live database.
+
+### TASK 04 — Queue and delivery orchestration
+
+- Delivery domain: `DeliveryRecord`, state machine, terminal-state rules and idempotency key
+  (`otp:<challengeId>:v<codeVersion>`).
+- `DeliveryStore` interface with in-memory and Postgres adapters; delivery record covers
+  request/queue/processing/provider-accepted/sent/delivered timestamps, attempt budget,
+  next-attempt time, code version and failure fields.
+- `DeliveryQueue` interface with a deterministic in-memory adapter and a BullMQ/Redis adapter
+  plus a BullMQ worker wrapper (both typechecked only).
+- AES-256-GCM `PayloadCipher`; the whole job payload (code + destination) is encrypted before
+  it enters the queue. `QUEUE_ENCRYPTION_KEY` added to env validation and `.env.example`.
+- `DeliveryService` enqueue/process lifecycle:
+  - duplicate enqueue is idempotent per challenge version;
+  - worker checks tenant, challenge status, expiry and code version;
+  - provider outcomes: accepted, transient (retry with backoff), permanent (fail) and unknown
+    (dead-letter, no auto-retry/failover);
+  - superseded resend codes are marked `expired` / `code_superseded`;
+  - exhausted retries become `failed` / `retry_exhausted`.
+- `code_version` added to challenges and delivery records via
+  `migrations/0003_delivery_orchestration.sql`; resend increments it.
+- `RedisRateLimiter` using an atomic `INCR` + `PEXPIRE` Lua script.
+- Provider contract (`sendMessage`, `getMessageStatus`, `validateWebhook`,
+  `normalizeResponse`) from ADR 0005; TASK 04 tests use a fake provider.
+- 41 new unit tests (123 total) covering state transitions, encryption, idempotency, queue
+  behavior, delivery store transitions, retries, dead letters, superseded/expired/verified
+  suppression, tenant isolation and Redis rate limiting.
+- Docs: `docs/architecture/delivery-orchestration.md` and ADR 0011; data-model, OTP-engine and
+  README updated.
+
+Verified: `typecheck`, `lint`, `format:check`, `build`, `test` (123/123). Redis/BullMQ and
+Postgres delivery adapters are typechecked only; no live Redis or PostgreSQL was available.
+
+### TASK 05 — SMS provider integrations
+
+- `FetchHttpClient` with `AbortController` timeouts and safe JSON parsing.
+- `TermiiProvider` (`POST /api/sms/send`) and `AfricasTalkingProvider`
+  (`POST /version1/messaging`) implementing the full `Provider` contract.
+- Error normalization: 408/429/5xx → `transient_error`, other 4xx and provider rejections →
+  `permanent_error`, timeouts/network failures → `unknown` (no automatic retry or failover,
+  per ADR 0005).
+- `selectSmsProviderName` applies tenant config: enabled flag, explicit provider, primary,
+  then secondary only when fallback is enabled and the provider is registered.
+- `ProviderRegistry` and `createProviderRegistry(env)` build only fully configured providers
+  from `TERMII_*` / `AFRICASTALKING_*` variables; sandbox base URLs are configurable.
+- HMAC-SHA256 webhook verification (hex or base64, optional `sha256=` prefix) and
+  `ProviderWebhookService` idempotent reconciliation by `(tenantId, providerMessageId)`.
+- `DeliveryStore.findByProviderMessageId` added to the interface, in-memory adapter and
+  Postgres adapter.
+- Env validation and `.env.example` extended with provider base URLs and webhook secrets.
+- 37 new unit tests (160 total) covering send success/failure classes, timeouts, status
+  mapping, webhook signature accept/reject, reconciliation/idempotency, selection rules and
+  registry construction. All provider HTTP calls use a fake client.
+- Docs: `docs/architecture/providers.md`; README and delivery docs updated.
+
+Verified: `typecheck`, `lint`, `format:check`, `build`, `test` (160/160). No live provider
+account was used; no real SMS was sent. Provider callbacks are not routed yet.
+
+### TASK 06 — Telegram integration
+
+- `TelegramLinkStore` interface with in-memory and Postgres adapters for
+  `telegram_link_tokens` and `telegram_links` (tables already existed in migration `0001`).
+- 58-character deep-link tokens (`tl` + tenant UUID hex + 24 base64url secret chars) that fit
+  Telegram's 64-character `start` payload; only SHA-256 hashes are stored. Tokens are
+  single-use, expire after 10 minutes by default and are rate limited per recipient.
+- `TelegramLinkingService`: token creation, deep link, atomic consumption, active-link lookup,
+  revocation, `resolveChatId` / `requireChatId`, and chat-conflict protection.
+- `TelegramBotClient` and `TelegramProvider`: numeric chat-ID validation, OTP send, 429
+  `retry_after`, 5xx transient, 4xx permanent (blocked bot), network `unknown`, and
+  `getMessageStatus = unknown` because Telegram has no delivery receipts.
+- `TelegramWebhookService`: constant-time `X-Telegram-Bot-Api-Secret-Token` check, `/start`
+  parsing, private-chat/bot filtering, best-effort confirmation message and idempotent
+  single-use token consumption.
+- `createTelegramProvider` / `createTelegramServices` factories plus
+  `TELEGRAM_BOT_USERNAME` and `TELEGRAM_BASE_URL` env fields.
+- 30 new unit tests (190 total) covering tokens, expiry/reuse, tampering, chat conflicts,
+  rate limits, revocation, send/error classification, webhook auth and linking outcomes.
+- Docs: `docs/architecture/telegram.md`; provider docs, README and env template updated.
+
+Verified: `typecheck`, `lint`, `format:check`, `build`, `test` (190/190). No live bot token,
+real chat or real Telegram message was used. Bot webhook routes are not wired yet.
+
+### TASK 07 — External integration and outbound webhooks
+
+- Confirmed Mode A boundary: no customer database credentials; integration is REST + signed
+  outbound webhooks, while challenge/delivery data stays in the service store.
+- `WebhookStore` interface with in-memory and Postgres adapters for `webhook_endpoints` and
+  the `webhook_deliveries` outbox; migration `0004_outbound_webhooks.sql` adds RLS-protected
+  tables and indexes.
+- `OutboundWebhookService`: endpoint registration with encrypted per-endpoint signing
+  secrets, idempotent fan-out by `(tenantId, endpointId, eventKey)`, tenant-scoped
+  `FOR UPDATE SKIP LOCKED` claiming, delivery, retry scheduling and failure handling.
+- Signature format `t=<unix>,v1=<hex HMAC-SHA256>` over `${timestamp}.${rawBody}` with
+  `X-OTP-Event-Id`, `X-OTP-Event-Type`, `X-OTP-Timestamp` and `X-OTP-Signature`; reference
+  verifier enforces a 300-second window.
+- Retry policy: 2xx delivered; 408/429/5xx and network failures retry with 30s exponential
+  backoff capped at 1 hour (or `Retry-After`); 3xx/other 4xx fail permanently; default budget
+  5 attempts.
+- SSRF controls: HTTPS-only (optional insecure dev mode), default port, no URL credentials,
+  private/loopback/link-local/CGNAT/metadata blocking, DNS re-resolution before every
+  attempt, no redirects, optional host allowlist.
+- Env: `WEBHOOK_ENCRYPTION_KEY`, `WEBHOOK_ALLOWED_HOSTS`, `WEBHOOK_ALLOW_INSECURE` plus a
+  `createOutboundWebhookService` factory.
+- 23 new unit tests (213 total) covering URL policy, signatures/replay window, endpoint
+  secrets, fan-out idempotency, delivery, retries, permanent failures, retry budget,
+  disabled endpoints and tenant isolation.
+- Docs: `docs/architecture/webhooks.md`; README, provider docs and threat model updated.
+
+Verified: `typecheck`, `lint`, `format:check`, `build`, `test` (213/213). No live customer
+endpoint was called. Routes and the outbox worker are not wired yet.
+
+### TASK 08 — Security and monitoring
+
+- Upgraded `zod` to 4.6.7, removing the high-severity advisory; `npm audit --omit=dev`
+  now reports 0 vulnerabilities.
+- Provider callback hardening: event-age window (default 1 hour) and an in-memory replay
+  guard keyed by provider + message id + status + occurredAt; stale/replayed events are
+  rejected or reported as unchanged before state transitions.
+- Added a dependency-free Prometheus `MetricsRegistry`, request instrumentation
+  (`http_requests_total`, `http_request_duration_seconds`) and `GET /v1/metrics`
+  (disable with `METRICS_ENABLED=false`).
+- Added global security headers (`x-content-type-options`, `x-frame-options`,
+  `referrer-policy`, `cache-control: no-store`) and kept request IDs.
+- Documented monitoring/alert starting points, retention defaults, deletion workflow and
+  secret-rotation impact in `docs/operations/monitoring.md` and
+  `docs/security/retention.md`.
+- 6 new unit tests (219 total) covering metric rendering, the metrics endpoint, disabling it,
+  security headers, stale provider events and replay behavior.
+- Updated README, threat model, env template and Implementation log.
+
+Verified: `typecheck`, `lint`, `format:check`, `build`, `test` (219/219), and
+`npm audit --omit=dev` (0 vulnerabilities). Delivery/queue/provider metrics and the
+scheduled retention job are not wired yet.
+
+### TASK 09 — Docker and deployment
+
+- Added `src/composition/container.ts`:
+  - selects Postgres stores when `DATABASE_URL` is set, otherwise in-memory stores;
+  - selects Redis rate limiting and BullMQ queue when `REDIS_URL` is set;
+  - builds the provider registry, Telegram services, provider webhook service and outbound
+    webhook service;
+  - enforces `OTP_HASH_PEPPER` and `QUEUE_ENCRYPTION_KEY` at composition time.
+- Wired `src/server.ts` to the container and registered OTP, provider callback, Telegram,
+  webhook endpoint and metrics routes.
+- Added `src/worker.ts` for the BullMQ delivery consumer, outbound webhook outbox poll and
+  scheduled retention; intervals are `WEBHOOK_WORKER_INTERVAL_SECONDS` (default 10) and
+  `RETENTION_INTERVAL_SECONDS` (default 3600).
+- Added `src/cli/bootstrap.ts` to create a tenant and initial API key.
+- Added migration `0005_maintenance_functions.sql`, maintenance stores and
+  `RetentionService`; the worker reaps stale `delivering` webhook rows and deletes expired
+  terminal rows through security-definer functions.
+- Added raw-body parsing for provider/Telegram webhook signature verification.
+- Added a multi-stage non-root `Dockerfile`, `.dockerignore`, and Compose stack with
+  PostgreSQL, Redis, migration gate, API and worker health/dependency conditions.
+- Added GitHub Actions `verify` and `container` jobs; the container job runs
+  `docker compose config/build/up`, readiness, health, metrics and tenant bootstrap smoke
+  checks.
+- Added worker tuning variables to `.env.example`.
+- 9 additional tests (228 total), mainly OTP HTTP routes, container composition and
+  retention.
+
+Verified locally: `format:check`, `lint`, `typecheck`, `build`, `test` (228/228). Docker and
+GitHub Actions could not run on this host.
+
+### TASK 10 — Integration documentation
+
+- Added `docs/api/openapi.yaml` covering health/readiness/metrics, OTP request/resend/verify,
+  provider callbacks, Telegram linking/webhook, webhook endpoints and the error envelope.
+- Added `docs/integration/quickstart.md` with bootstrap, authentication, request/verify/resend
+  and webhook registration examples.
+- Added `docs/deployment/docker.md` with required secrets, Compose startup, migration,
+  bootstrap, worker and health checks.
+- Added `docs/testing/deferred-integration-tests.md` with the full deferred test matrix,
+  exact service/credential requirements and commands.
+- Updated README and architecture/security/operations docs to remove stale “not wired” and
+  TASK 09 deferral claims.
+
+### TASK 11 — Final testing and audit
+
+- Raised Vitest `testTimeout`/`hookTimeout` from 20s to 60s because the first cold-start test
+  can exceed 20s when the full suite runs in parallel on this host; steady-state tests remain
+  fast. The suite passes 228/228.
+- Ran `format:check`, `lint`, `typecheck`, `build`, `test` and
+  `npm audit --omit=dev`; no production vulnerabilities were reported.
+- Recorded Docker, PostgreSQL, Redis, provider, Telegram and outbound-webhook validation as
+  deferred in `docs/testing/deferred-integration-tests.md`.
+- Confirmed no stale “not wired”/“deferred to TASK 09” claims remain in `docs/`.
+
 ---
 
 ## 6. Next task
 
-### TASK 03 — Core OTP engine
+No implementation task remains. Operational validation requires external services:
 
-- Secure OTP generation and keyed HMAC hashing (pepper outside the database).
-- Challenge store interface with Postgres and in-memory adapters.
-- Expiration, verification, attempt limits, invalidation and resend policy.
-- Rate limiting behind an interface (in-memory for unit tests; Redis-backed in TASK 04).
-- Unit tests for the full generate/verify lifecycle.
+- PostgreSQL 16+ for migrations `0001`–`0005`, RLS checks, Postgres stores and retention.
+- Redis 7+ for rate limiting, BullMQ delivery jobs and the worker.
+- Live/sandbox Termii and Africa's Talking credentials for real SMS and callbacks.
+- A Telegram bot token and public HTTPS webhook for linking/delivery.
+- A public HTTPS receiver for outbound webhook tests.
+- Docker/Compose for container validation; CI is configured but has not run here.
 
 ---
 
 ## 7. Next steps
 
-1. Start TASK 03 interface-first (no PostgreSQL or Redis required for unit tests).
-2. Provide PostgreSQL (local install or connection URL) to run `npm run db:migrate` and
-   integration tests.
-3. Provide Redis before TASK 04.
-4. Keep `Implementation.md` updated after every task.
+1. Provision PostgreSQL and run `npm run db:migrate`; execute the deferred database tests.
+2. Provision Redis and run the API + worker; execute queue/retry/outbox tests.
+3. Supply provider and Telegram credentials only when real delivery testing is approved.
+4. Run the GitHub Actions workflow once a remote is configured.
+5. Keep this log updated after every change.
 
 ---
 
 ## 8. Known limitations and deviations
 
-- Docker is not installed on the development host. Dockerfile/Compose will be authored in
-  TASK 09 and validated in GitHub Actions from TASK 10.
+- Docker is not installed on the development host. The Dockerfile, Compose stack and CI
+  container job are authored but have not been executed locally; validate in GitHub Actions.
 - Integration tests are deferred until PG/Redis are supplied; unit tests are mandatory.
 - No GitHub remote configured yet; commits are local until credentials are provided.
 - Real SMS testing is budget-capped (₦5,000) and must not be treated as proof of delivery
@@ -158,22 +371,72 @@ returns 200 without a database and 503 when a configured database is unreachable
 - npm's optional-dependency bug omitted `@rollup/rollup-linux-arm64-gnu` and
   `@esbuild/linux-arm64`. They were installed explicitly at the locked versions. If a clean
   install omits them again, install those exact versions.
-- Vitest `testTimeout`/`hookTimeout` are 20s because the first cold-start test can exceed 5s
-  on this host; steady-state tests run in ~20ms.
+- Vitest `testTimeout`/`hookTimeout` are 60s because the first cold-start test can exceed 20s
+  when the full suite runs in parallel on this host; steady-state tests run in ~20ms.
 - Fastify 5 requires an existing Pino instance via `loggerInstance`, not `logger`. The app
   factory casts the result to the default `FastifyInstance` type to keep the public type
   stable.
 - Do not pipe npm output to `tail` in this shell; the stream stays open and the command
   hangs. Run scripts directly.
-- TASK 02 Postgres adapters and migrations are typechecked and statically tested but have
-  not been executed against a live PostgreSQL instance. Run `npm run db:migrate` once a
-  database is available.
+- TASK 02–09 Postgres adapters and migrations `0001`–`0005` are typechecked and statically
+  tested but have not been executed against a live PostgreSQL instance. Run
+  `npm run db:migrate` once a database is available.
 - Migrations are handwritten SQL with a checksum runner; `drizzle-kit` is intentionally not
   a dependency. Keep `schema.ts` and `migrations/*.sql` in sync manually.
 - RLS assumes the runtime connects as a non-owner role. Table owners bypass RLS; run
   migrations as the owner and use a separate non-owner role at runtime.
 - The `api_keys_lookup` RLS policy relies on `app.api_key_id` being set per transaction;
   `withApiKeyLookup` does this before the auth query.
+- `PostgresChallengeStore` and `PostgresDeliveryStore` are typechecked and exercised only
+  through the in-memory adapters; run them against a live database before relying on them.
+  Apply migrations `0002`–`0005` before starting against an existing `0001` database.
+- `OtpService.requestOtp` invalidates prior active challenges and then inserts the new one as
+  two store calls. A failure between them can leave the recipient without an active
+  challenge; the API layer does not wrap them in a transaction.
+- Resend reuses the challenge id; stale queued jobs are suppressed by `codeVersion` and marked
+  `expired` / `code_superseded`. The engine does not cancel queue jobs.
+- `RedisRateLimiter`, `BullMQDeliveryQueue` and `createBullMQDeliveryWorker` are typechecked
+  but have not run against a live Redis instance. The in-memory limiter/queue remain the
+  tested implementations.
+- Delivery jobs are AES-256-GCM encrypted before entering Redis. `QUEUE_ENCRYPTION_KEY` must
+  be shared by API and worker; rotating or losing it strands queued jobs. It is enforced at
+  composition time.
+- TASK 05 adds real Termii and Africa's Talking adapters, but no live account has been used.
+  No real delivery is claimed. Provider callback routes are wired but signatures and event
+  payloads still need live confirmation.
+- Termii and Africa's Talking webhook HMAC schemes are assumptions documented in
+  `docs/architecture/providers.md`; confirm header names and signing rules against live
+  provider documentation before enabling callbacks. Event-age and replay checks are
+  implemented in TASK 08, but provider signatures still need live confirmation.
+- Telegram linking and delivery are implemented, but no live bot token, chat or message has
+  been exercised. Linking tokens embed the tenant UUID (not a secret) so the token hash can
+  be looked up under RLS; the 144-bit secret remains the credential.
+- Telegram bot updates are linking events, not delivery receipts. `TelegramProvider`
+  validates the webhook secret but returns `null`; `TelegramWebhookService` owns `/start`
+  handling. There is no Telegram delivery-status reconciliation.
+- Outbound webhook routes and the outbox worker are wired, but Postgres `WebhookStore` is
+  typechecked only and no live customer endpoint has been called.
+- `WEBHOOK_ENCRYPTION_KEY` must be stable; losing it makes stored endpoint secrets
+  undecryptable. Endpoint secret rotation requires creating a new endpoint.
+- The worker reaps webhook rows stuck in `delivering` after 10 minutes. Event type schemas
+  and payload validation are not implemented; callers must keep OTP plaintext and
+  credentials out of `data`.
+- The provider replay guard is in-memory per process. Multi-instance deployments need a
+  shared store (Redis) for cross-instance replay protection.
+- `npm audit --omit=dev` reports 0 vulnerabilities after the zod 4.6.7 upgrade. `bullmq@6.7.10`
+  and `ioredis@6.1.0` remain from TASK 04.
+- ADR 0009 named OpenTelemetry. TASK 08 uses a lightweight Prometheus registry/endpoint
+  instead; OTel SDK/exporter integration and delivery/queue/provider metrics remain deferred.
+- Retention defaults are documented in `docs/security/retention.md`; the worker runs the
+  scheduled cleanup, but the functions have not been executed against PostgreSQL.
+- `WORKER_CONCURRENCY`, `WEBHOOK_WORKER_INTERVAL_SECONDS` and `RETENTION_INTERVAL_SECONDS`
+  are read directly from `process.env` in the worker rather than validated by `envSchema`.
+  Validate them before production tuning.
+- When `DATABASE_URL` or `REDIS_URL` is absent, the container falls back to in-memory stores
+  and queue. That is useful for local/unit runs but is not production-safe.
+- The OTP request route enqueues delivery after inserting the challenge; a queue failure can
+  leave a pending challenge without a delivery job. Reconcile or add an outbox if this matters
+  operationally.
 
 ---
 
