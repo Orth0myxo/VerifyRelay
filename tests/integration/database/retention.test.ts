@@ -143,7 +143,7 @@ describe.skipIf(!hasDatabase)('PostgreSQL retention and maintenance functions', 
     expect(tokens.map((row) => row.token_hash)).toEqual([tokenKept]);
 
     const webhookRows = await owner.sql<
-      { id: string; status: string; last_error: string | null; next_attempt_at: Date }[]
+      { id: string; status: string; last_error: string | null; next_attempt_at: string }[]
     >`
       SELECT id, status, last_error, next_attempt_at
       FROM webhook_deliveries
@@ -156,7 +156,7 @@ describe.skipIf(!hasDatabase)('PostgreSQL retention and maintenance functions', 
       status: 'pending',
       last_error: 'worker_lease_expired',
     });
-    expect(requeued?.next_attempt_at.getTime()).toBe(now.getTime());
+    expect(new Date(requeued?.next_attempt_at ?? '').getTime()).toBe(now.getTime());
 
     expect(await store.listDueWebhookTenants(now, 10)).toContain(tenantId);
   });
