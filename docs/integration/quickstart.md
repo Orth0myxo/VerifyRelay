@@ -39,7 +39,7 @@ Response (201):
   "data": {
     "challengeId": "ch_...",
     "channel": "sms",
-    "destination": "+2348000000000",
+    "destination": "+*********0000",
     "status": "pending",
     "expiresAt": "2026-01-01T00:05:00.000Z",
     "delivery": { "id": "...", "state": "queued", "provider": "termii" }
@@ -48,7 +48,8 @@ Response (201):
 }
 ```
 
-The OTP code is never returned. Delivery is asynchronous.
+The OTP code is never returned. The destination is masked; the full value remains only in
+storage and delivery payloads. Delivery is asynchronous.
 
 ## Verify
 
@@ -60,6 +61,17 @@ The OTP code is never returned. Delivery is asynchronous.
 (with `attemptsRemaining`), `expired`, `locked`, `invalidated`, `already_verified` or
 `not_found`. The verified response contains only the challenge id and verification time.
 
+## Status
+
+```text
+GET /v1/otp/:challengeId/status
+```
+
+Requires scope `otp:status`. Returns the challenge status and the latest delivery state,
+provider, attempt, timestamps and failure code. It never returns the full destination, OTP
+code, hash, provider message id or failure reason. A challenge with no delivery record
+returns `delivery: null`; unknown or cross-tenant challenge ids return `404`.
+
 ## Resend
 
 ```json
@@ -67,7 +79,9 @@ The OTP code is never returned. Delivery is asynchronous.
 ```
 
 Requires the configured cooldown. A resend rotates the code and `codeVersion`; stale queued
-jobs are suppressed.
+jobs are suppressed. The provider from the latest delivery is reused when it is still
+configured, so an explicit request-time provider is preserved; otherwise tenant
+primary/fallback selection applies.
 
 ## Telegram linking
 
@@ -98,7 +112,10 @@ Create an endpoint with scope `admin`:
 { "url": "https://customer.example/otp-events", "description": "prod" }
 ```
 
-The response includes the signing secret once. The service sends:
+The response includes the signing secret once. Delivery transitions publish
+`otp.delivery.queued`, `otp.delivery.accepted`, `otp.delivery.sent`,
+`otp.delivery.delivered`, `otp.delivery.failed`, `otp.delivery.expired` and
+`otp.delivery.unknown` events through the durable outbox. The service sends:
 
 - `X-OTP-Event-Id`
 - `X-OTP-Event-Type`

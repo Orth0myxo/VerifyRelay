@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { TelegramLinkStore } from '../../infrastructure/database/interfaces/telegram-link-store.js';
-import { badRequest, internal, rateLimited } from '../../shared/errors/index.js';
+import { badRequest, rateLimited } from '../../shared/errors/index.js';
 import type { RateLimiter } from '../otp/rate-limiter.js';
 import { rateLimitKey } from '../otp/rate-limiter.js';
 import { createLinkTokenValue, hashLinkToken, parseLinkToken } from './link-token.js';
@@ -135,7 +135,7 @@ export class TelegramLinkingService {
   async requireChatId(tenantId: string, externalRef: string): Promise<string> {
     const chatId = await this.resolveChatId(tenantId, externalRef);
     if (!chatId) {
-      throw internal('No active Telegram link for this recipient');
+      throw badRequest('No active Telegram link for this recipient');
     }
     return chatId;
   }

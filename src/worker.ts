@@ -3,6 +3,8 @@ import { createBullMQDeliveryWorker } from './infrastructure/queue/bullmq/bullmq
 import { createLogger } from './infrastructure/logging/logger.js';
 import { loadEnv } from './config/env.js';
 import { createContainer } from './composition/container.js';
+import { createDependencyProbes } from './modules/monitoring/dependency-probes.js';
+import { createWorkerHealthApp } from './modules/monitoring/worker-health.js';
 
 const env = loadEnv();
 
@@ -13,7 +15,11 @@ const logger = createLogger({
   pretty: env.NODE_ENV === 'development',
 });
 
-const container = createContainer(env);
+const container = createContainer(env, {
+  onEventError: (error, event) => {
+    logger.error({ err: error, eventKey: event.key }, 'delivery event publication failed');
+  },
+});
 const outboxIntervalMs = Number(process.env.WEBHOOK_WORKER_INTERVAL_SECONDS ?? '10') * 1000;
 const retentionIntervalMs = Number(process.env.RETENTION_INTERVAL_SECONDS ?? '3600') * 1000;
 
@@ -22,6 +28,20 @@ let outboxTimer: NodeJS.Timeout | undefined;
 let retentionTimer: NodeJS.Timeout | undefined;
 let outboxRunning = false;
 let retentionRunning = false;
+let workerReady = false;
+
+const healthApp = createWorkerHealthApp({
+  serviceName: `${env.SERVICE_NAME}-worker`,
+  serviceVersion: env.SERVICE_VERSION,
+  probes: [
+    ...createDependencyProbes({
+      database: container.database,
+      redis: container.redis,
+      required: env.NODE_ENV === 'production',
+    }),
+    { name: 'worker', check: async () => workerReady },
+  ],
+});
 
 async function runOutbox(): Promise<void> {
   if (outboxRunning || !container.outboundWebhooks) {
@@ -56,7 +76,9 @@ async function runRetention(): Promise<void> {
   }
 }
 
-function start(): void {
+async function start(): Promise<void> {
+  await healthApp.listen({ host: env.HOST, port: env.WORKER_HEALTH_PORT });
+
   if (env.REDIS_URL) {
     deliveryWorker = createBullMQDeliveryWorker({
       connection: { url: env.REDIS_URL },
@@ -83,6 +105,8 @@ function start(): void {
     void runRetention();
   }, retentionIntervalMs);
   void runRetention();
+
+  workerReady = true;
 }
 
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
@@ -93,7 +117,9 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (retentionTimer) {
     clearInterval(retentionTimer);
   }
+  workerReady = false;
   await deliveryWorker?.close();
+  await healthApp.close();
   await container.close();
   process.exit(0);
 }
@@ -104,4 +130,16 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   });
 }
 
-start();
+void start().catch(async (error) => {
+  logger.error({ err: error }, 'failed to start worker');
+  if (outboxTimer) {
+    clearInterval(outboxTimer);
+  }
+  if (retentionTimer) {
+    clearInterval(retentionTimer);
+  }
+  await deliveryWorker?.close().catch(() => undefined);
+  await healthApp.close().catch(() => undefined);
+  await container.close().catch(() => undefined);
+  process.exitCode = 1;
+});

@@ -161,6 +161,36 @@ describe('OtpService.requestOtp', () => {
   });
 });
 
+describe('OtpService.getChallengeStatus', () => {
+  it('marks and reports an expired pending challenge', async () => {
+    const { service, store, advance } = build();
+    const created = await request(service);
+
+    advance(301);
+    const status = await service.getChallengeStatus('tenant-a', created.challenge.id);
+
+    expect(status?.status).toBe('expired');
+    expect((await store.findById('tenant-a', created.challenge.id))?.status).toBe('expired');
+  });
+
+  it('leaves live and terminal challenges unchanged', async () => {
+    const { service, advance } = build();
+    const created = await request(service);
+    const live = await service.getChallengeStatus('tenant-a', created.challenge.id);
+    expect(live?.status).toBe('pending');
+
+    await service.verifyOtp({
+      tenantId: 'tenant-a',
+      challengeId: created.challenge.id,
+      code: created.code,
+    });
+    advance(301);
+    const verified = await service.getChallengeStatus('tenant-a', created.challenge.id);
+    expect(verified?.status).toBe('verified');
+    await expect(service.getChallengeStatus('tenant-b', created.challenge.id)).resolves.toBeNull();
+  });
+});
+
 describe('OtpService.verifyOtp', () => {
   it('verifies the correct code and refuses to reuse it', async () => {
     const { service } = build();

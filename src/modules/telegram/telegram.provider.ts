@@ -84,7 +84,7 @@ export class TelegramProvider implements Provider {
       return {
         outcome: 'accepted',
         providerMessageId: String(body.result.message_id),
-        response: body,
+        response: { ok: true, result: { message_id: body.result.message_id } },
       };
     }
 

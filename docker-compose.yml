@@ -39,6 +39,37 @@ services:
       postgres:
         condition: service_healthy
 
+  runtime-role:
+    image: postgres:16-alpine
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB:-otp}
+      PGUSER: ${POSTGRES_USER:-otp}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_RUNTIME_USER: ${POSTGRES_RUNTIME_USER:-otp_runtime}
+      POSTGRES_RUNTIME_PASSWORD: ${POSTGRES_RUNTIME_PASSWORD:?POSTGRES_RUNTIME_PASSWORD is required}
+      POSTGRES_WORKER_USER: ${POSTGRES_WORKER_USER:-otp_worker}
+      POSTGRES_WORKER_PASSWORD: ${POSTGRES_WORKER_PASSWORD:?POSTGRES_WORKER_PASSWORD is required}
+    volumes:
+      - ./deploy/postgres/runtime-role.sql:/runtime-role.sql:ro
+    command:
+      - sh
+      - -c
+      - >
+        psql -v ON_ERROR_STOP=1
+        -v runtime_user="$$POSTGRES_RUNTIME_USER"
+        -v runtime_password="$$POSTGRES_RUNTIME_PASSWORD"
+        -v worker_user="$$POSTGRES_WORKER_USER"
+        -v worker_password="$$POSTGRES_WORKER_PASSWORD"
+        -v db="$$PGDATABASE"
+        -f /runtime-role.sql
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
   api:
     build: .
     image: otp-infrastructure:local
@@ -48,7 +79,8 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3000
-      DATABASE_URL: postgres://${POSTGRES_USER:-otp}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-otp}
+      DATABASE_URL: postgres://${POSTGRES_RUNTIME_USER:-otp_runtime}:${POSTGRES_RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-otp}
+      POSTGRES_RUNTIME_USER: ${POSTGRES_RUNTIME_USER:-otp_runtime}
       REDIS_URL: redis://redis:6379
       OTP_HASH_PEPPER: ${OTP_HASH_PEPPER:?OTP_HASH_PEPPER is required}
       QUEUE_ENCRYPTION_KEY: ${QUEUE_ENCRYPTION_KEY:?QUEUE_ENCRYPTION_KEY is required}
@@ -71,6 +103,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      runtime-role:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     healthcheck:
@@ -79,7 +113,7 @@ services:
           'CMD',
           'node',
           '-e',
-          "fetch('http://127.0.0.1:3000/v1/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "fetch('http://127.0.0.1:3000/v1/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 10s
       timeout: 5s
@@ -93,13 +127,15 @@ services:
     command: ['node', 'dist/worker.js']
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://${POSTGRES_USER:-otp}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-otp}
+      DATABASE_URL: postgres://${POSTGRES_WORKER_USER:-otp_worker}:${POSTGRES_WORKER_PASSWORD}@postgres:5432/${POSTGRES_DB:-otp}
+      POSTGRES_WORKER_USER: ${POSTGRES_WORKER_USER:-otp_worker}
       REDIS_URL: redis://redis:6379
       OTP_HASH_PEPPER: ${OTP_HASH_PEPPER:?OTP_HASH_PEPPER is required}
       QUEUE_ENCRYPTION_KEY: ${QUEUE_ENCRYPTION_KEY:?QUEUE_ENCRYPTION_KEY is required}
       WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?WEBHOOK_ENCRYPTION_KEY is required}
       WEBHOOK_ALLOWED_HOSTS: ${WEBHOOK_ALLOWED_HOSTS:-}
       WEBHOOK_ALLOW_INSECURE: ${WEBHOOK_ALLOW_INSECURE:-false}
+      WORKER_HEALTH_PORT: ${WORKER_HEALTH_PORT:-3001}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-5}
       WEBHOOK_WORKER_INTERVAL_SECONDS: ${WEBHOOK_WORKER_INTERVAL_SECONDS:-10}
       RETENTION_INTERVAL_SECONDS: ${RETENTION_INTERVAL_SECONDS:-3600}
@@ -116,8 +152,22 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      runtime-role:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/v1/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
 
 volumes:
   postgres-data:

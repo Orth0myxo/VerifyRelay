@@ -42,10 +42,16 @@ import { InMemoryReplayGuard } from '../modules/providers/replay-guard.js';
 import { ProviderWebhookService } from '../modules/providers/webhook.service.js';
 import { createTelegramServices } from '../modules/telegram/telegram.factory.js';
 import type { TelegramServices } from '../modules/telegram/telegram.factory.js';
+import { WebhookDeliveryEventPublisher } from '../modules/webhooks/delivery-event.publisher.js';
 import { createOutboundWebhookService } from '../modules/webhooks/webhook.factory.js';
 import type { OutboundWebhookService } from '../modules/webhooks/webhook.service.js';
 import type { DeliveryQueue } from '../modules/delivery/queue.js';
+import type { DeliveryEventErrorHandler } from '../modules/delivery/events.js';
 import type { AppServices } from '../app.js';
+
+export interface ContainerOptions {
+  onEventError?: DeliveryEventErrorHandler;
+}
 
 export interface Stores {
   tenants: TenantStore;
@@ -60,6 +66,7 @@ export interface Stores {
 export interface RuntimeContainer {
   env: Env;
   database?: DatabaseHandle;
+  redis?: Redis;
   stores: Stores;
   rateLimiter: RateLimiter;
   queue: DeliveryQueue;
@@ -77,7 +84,7 @@ function requireSecret(name: string, value: string | undefined): string {
   return value;
 }
 
-export function createContainer(env: Env): RuntimeContainer {
+export function createContainer(env: Env, options: ContainerOptions = {}): RuntimeContainer {
   const database = env.DATABASE_URL ? createDatabase(env.DATABASE_URL) : undefined;
   const stores: Stores = database
     ? {
@@ -130,19 +137,27 @@ export function createContainer(env: Env): RuntimeContainer {
   }
   const providers = new ProviderRegistry(providerList);
 
+  const outboundWebhooks = createOutboundWebhookService(env, { store: stores.webhooks });
+  const deliveryEvents = outboundWebhooks
+    ? new WebhookDeliveryEventPublisher(outboundWebhooks)
+    : null;
+
   const delivery = new DeliveryService({
     deliveries: stores.deliveries,
     challenges: stores.challenges,
     queue,
     cipher,
     providers: providerList,
+    events: deliveryEvents,
+    ...(options.onEventError ? { onEventError: options.onEventError } : {}),
   });
 
-  const outboundWebhooks = createOutboundWebhookService(env, { store: stores.webhooks });
   const providerWebhooks = new ProviderWebhookService({
     providers,
     deliveries: stores.deliveries,
     replayGuard: new InMemoryReplayGuard(),
+    events: deliveryEvents,
+    ...(options.onEventError ? { onEventError: options.onEventError } : {}),
   });
 
   const appServices: AppServices = {
@@ -164,6 +179,7 @@ export function createContainer(env: Env): RuntimeContainer {
   return {
     env,
     ...(database ? { database } : {}),
+    ...(redis ? { redis } : {}),
     stores,
     rateLimiter,
     queue,

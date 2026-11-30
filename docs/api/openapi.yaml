@@ -52,6 +52,22 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/Error' }
+  /v1/otp/{challengeId}/status:
+    get:
+      summary: Get OTP challenge and latest delivery status
+      operationId: getOtpStatus
+      tags: [OTP]
+      parameters:
+        - name: challengeId
+          in: path
+          required: true
+          schema: { type: string, maxLength: 128 }
+      responses:
+        '200': { $ref: '#/components/responses/OtpStatus' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /v1/otp/verify:
     post:
       summary: Verify an OTP
@@ -268,7 +284,9 @@ components:
                 properties:
                   challengeId: { type: string }
                   channel: { type: string, enum: [sms, telegram] }
-                  destination: { type: string }
+                  destination:
+                    type: string
+                    description: Masked destination; the full value is never returned.
                   status: { type: string }
                   expiresAt: { type: string, format: date-time }
                   delivery:
@@ -277,6 +295,52 @@ components:
                       id: { type: string }
                       state: { type: string }
                       provider: { type: string }
+              requestId: { type: string }
+    OtpStatus:
+      description: Current challenge and latest delivery status
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [success, data, requestId]
+            properties:
+              success: { type: boolean, const: true }
+              data:
+                type: object
+                required: [challengeId, channel, status, expiresAt, delivery]
+                properties:
+                  challengeId: { type: string }
+                  channel: { type: string, enum: [sms, telegram] }
+                  status:
+                    type: string
+                    enum: [pending, verified, expired, invalidated, locked]
+                  expiresAt: { type: string, format: date-time }
+                  delivery:
+                    oneOf:
+                      - type: 'null'
+                      - type: object
+                        required:
+                          [id, state, provider, attempt, updatedAt, deliveredAt, failureCode]
+                        properties:
+                          id: { type: string }
+                          state:
+                            type: string
+                            enum:
+                              [
+                                queued,
+                                processing,
+                                accepted,
+                                sent,
+                                delivered,
+                                failed,
+                                expired,
+                                unknown,
+                              ]
+                          provider: { type: string }
+                          attempt: { type: integer }
+                          updatedAt: { type: string, format: date-time }
+                          deliveredAt: { type: [string, 'null'], format: date-time }
+                          failureCode: { type: [string, 'null'] }
               requestId: { type: string }
     Verify:
       description: Verification business result

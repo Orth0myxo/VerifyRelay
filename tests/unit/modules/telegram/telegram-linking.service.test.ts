@@ -75,6 +75,20 @@ describe('TelegramLinkingService', () => {
     ).resolves.toBeNull();
   });
 
+  it('allows a revoked chat id to be linked to another reference', async () => {
+    const store = new InMemoryTelegramLinkStore();
+    const service = buildService({ store });
+    const first = await service.createLinkToken({ tenantId, externalRef: 'user-1' });
+    await service.completeLink({ token: first.token, chatId: '12345' });
+    await service.revokeLink(tenantId, 'user-1');
+
+    const second = await service.createLinkToken({ tenantId, externalRef: 'user-2' });
+    await expect(
+      service.completeLink({ token: second.token, chatId: '12345' }),
+    ).resolves.toMatchObject({ externalRef: 'user-2', chatId: '12345', status: 'active' });
+    await expect(service.resolveChatId(tenantId, 'user-2')).resolves.toBe('12345');
+  });
+
   it('revokes and resolves links', async () => {
     const service = buildService();
     const { token } = await service.createLinkToken({ tenantId, externalRef: 'user-1' });
@@ -107,7 +121,8 @@ describe('TelegramLinkingService', () => {
   it('requires an active link before resolving a chat id', async () => {
     const service = buildService();
     await expect(service.requireChatId(tenantId, 'missing')).rejects.toMatchObject({
-      code: 'INTERNAL_ERROR',
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
     });
   });
 });

@@ -62,6 +62,39 @@ describe('TermiiProvider', () => {
     });
   });
 
+  it('does not expose provider response bodies in HTTP failures', async () => {
+    const http = new FakeHttpClient(
+      jsonResponse(400, { message: 'failed for +2348012345678 with code 123456' }),
+    );
+    const result = await buildProvider(http).sendMessage(sendRequest);
+
+    expect(result).toMatchObject({
+      outcome: 'permanent_error',
+      code: 'termii_http_400',
+      message: 'Provider request failed with HTTP 400',
+    });
+    expect(JSON.stringify(result)).not.toContain('2348012345678');
+    expect(JSON.stringify(result)).not.toContain('123456');
+  });
+
+  it('does not expose provider response bodies for rejected messages', async () => {
+    const http = new FakeHttpClient(
+      jsonResponse(200, {
+        code: 'invalid_phone',
+        message: 'failed for +2348012345678 with code 123456',
+      }),
+    );
+    const result = await buildProvider(http).sendMessage(sendRequest);
+
+    expect(result).toMatchObject({
+      outcome: 'permanent_error',
+      code: 'termii_invalid_phone',
+      message: 'Termii rejected the message',
+    });
+    expect(JSON.stringify(result)).not.toContain('2348012345678');
+    expect(JSON.stringify(result)).not.toContain('123456');
+  });
+
   it('classifies network errors as unknown to avoid unsafe failover', async () => {
     const http = new FakeHttpClient(new Error('socket hang up'));
     const result = await buildProvider(http).sendMessage(sendRequest);

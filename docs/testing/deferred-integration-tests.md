@@ -14,44 +14,52 @@ The CI workflow (`.github/workflows/ci.yml`) runs three sequential jobs:
 2. `integration`: PostgreSQL 16 and Redis 7 service containers, generated throwaway secrets,
    `npm run db:migrate`, then `npm run test:integration`.
 3. `container`: Compose configuration assertions, image build, stack startup, API
-   readiness/health/metrics, non-root check, credential-redacted bootstrap smoke check, and
-   teardown.
+   readiness/health/metrics, worker readiness, runtime-role restrictions, non-root check,
+   credential-redacted bootstrap smoke check, and teardown.
 
 CI never uses real provider credentials, sends no real SMS/Telegram messages and does not
 deploy the service. The container job binds the API to `127.0.0.1:3000`.
 
-Workflow run `46289713000` on `main` passed all three jobs: 231/231 unit tests, 24/24
-integration tests, and the Docker/Compose container validation including the worker process.
+The prior workflow run `46289713000` on `main` passed all three jobs: 231/231 unit tests,
+24/24 integration tests, and the Docker/Compose container validation. The current workflow
+also checks worker readiness and runtime-role restrictions.
 
 ## Commands once services exist
 
 ```bash
-export DATABASE_URL=postgres://otp:otp@localhost:5432/otp
+export OWNER_DATABASE_URL=postgres://otp:otp@localhost:5432/otp
+export DATABASE_URL=postgres://otp_runtime:runtime-password@localhost:5432/otp
 export REDIS_URL=redis://localhost:6379
 export OTP_HASH_PEPPER='replace-with-at-least-16-characters'
 export QUEUE_ENCRYPTION_KEY='<base64url 32 bytes>'
 export WEBHOOK_ENCRYPTION_KEY='<base64url 32 bytes>'
-npm run db:migrate
+DATABASE_URL="$OWNER_DATABASE_URL" npm run db:migrate
+# Provision otp_runtime and otp_worker as the owner before starting either process.
+psql "$OWNER_DATABASE_URL" -v runtime_user=otp_runtime -v runtime_password="$RUNTIME_PASSWORD" \
+  -v worker_user=otp_worker -v worker_password="$WORKER_PASSWORD" -v db=otp \
+  -f deploy/postgres/runtime-role.sql
 npm run test:unit
-npm run test:integration
+DATABASE_URL="$OWNER_DATABASE_URL" npm run test:integration
 docker compose up -d --build
 ```
 
 The integration tests call `runMigrations()` themselves, but running `npm run db:migrate`
-first matches the CI path and makes failures easier to diagnose.
+first matches the CI path and makes failures easier to diagnose. Set `RUNTIME_PASSWORD`,
+`WORKER_PASSWORD` and the Compose `POSTGRES_*` variables before starting the stack.
 
 ## Matrix
 
 | Area                      | Coverage                                                                                                                                               | Why deferred locally  | Requirements                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- | ---------------------------------------------------------------------------------------------- |
 | Migrations and RLS        | `tests/integration/database/migrations.test.ts`, `rls.test.ts`: checksums, failed-migration rollback, cross-tenant reads, write denial, API-key lookup | No PostgreSQL         | PostgreSQL 16+, owner role for migrations, non-owner runtime role                              |
+| Runtime-role restrictions | CI `container` job: API role cannot execute maintenance helpers, worker role can, and neither owns database objects                                    | No PostgreSQL         | PostgreSQL 16+, `deploy/postgres/runtime-role.sql` applied as the owner                        |
 | Postgres stores           | `tests/integration/database/stores.test.ts`: tenant, API key, challenge, delivery, Telegram, webhook and maintenance adapters                          | No PostgreSQL         | Migrations applied; owner connection for setup                                                 |
 | Retention functions       | `tests/integration/database/retention.test.ts`: terminal-row deletes, pending retention, stale webhook lease requeue, due-tenant lookup                | No PostgreSQL         | PostgreSQL 16+, migration `0005`, fixture rows                                                 |
 | Redis rate limiter        | `tests/integration/redis/rate-limiter.test.ts`: limits, concurrent atomicity, shared counters, window reset                                            | No Redis              | Redis 7+, `REDIS_URL`                                                                          |
 | BullMQ queue/worker       | `tests/integration/redis/bullmq.test.ts`: enqueue, process, delayed retry, job-id deduplication, dead-letter                                           | No Redis              | Redis 7+, `REDIS_URL`, PostgreSQL for delivery records                                         |
 | API + database + Redis    | `tests/integration/api/otp-flow.test.ts`: request, worker acceptance, verify, destination rate limit, cross-tenant isolation                           | No PostgreSQL/Redis   | `DATABASE_URL`, `REDIS_URL`, encryption keys, fake provider                                    |
 | Container build           | CI `container` job: multi-stage image builds and runs as non-root                                                                                      | No Docker             | Docker Engine 24+, Compose v2                                                                  |
-| Compose stack             | CI `container` job: PostgreSQL/Redis health, migration gate, API readiness, worker startup, health/metrics/bootstrap smoke                             | No Docker             | Same as above; throwaway secrets                                                               |
+| Compose stack             | CI `container` job: PostgreSQL/Redis health, migration gate, runtime-role provisioning, API and worker readiness, health/metrics/bootstrap smoke       | No Docker             | Same as above; throwaway secrets                                                               |
 | Termii send               | Success, 429/5xx retry, 4xx permanent, timeout `unknown`                                                                                               | No account            | `TERMII_API_KEY`, `TERMII_SENDER_ID`, sandbox/live approval                                    |
 | Termii callback           | Signature accept/reject, stale event, duplicate event                                                                                                  | No account/public URL | `TERMII_WEBHOOK_SECRET`, public HTTPS callback URL                                             |
 | Africa's Talking send     | Success, retry/permanent classification, timeout                                                                                                       | No account            | `AFRICASTALKING_API_KEY`, `AFRICASTALKING_USERNAME`, sandbox                                   |
@@ -64,8 +72,8 @@ first matches the CI path and makes failures easier to diagnose.
 
 ## Known gaps
 
-- The Compose stack runs the API and worker as the migration owner. RLS integration tests use
-  a separate non-owner role via `SET ROLE`; production must use a non-owner runtime role.
+- The Compose stack runs the API and worker as non-owner runtime roles. Migrations and
+  bootstrap run as the owner; RLS integration tests use separate roles via `SET ROLE`.
 - Cross-tenant OTP verification returns HTTP `200` with `data.status: "not_found"` because the
   route returns business outcomes in the success envelope. It does not return `404`.
 - The provider replay guard is in-memory per process. Multi-instance deployments need a shared

@@ -267,10 +267,10 @@ describe.skipIf(!hasDatabase)('PostgreSQL stores', () => {
     expect(await deliveries.markDelivered(tenantA, created.record.id, now)).toMatchObject({
       state: 'delivered',
     });
-    expect(await deliveries.findByProviderMessageId(tenantA, 'msg-1')).toMatchObject({
+    expect(await deliveries.findByProviderMessageId(tenantA, 'fake', 'msg-1')).toMatchObject({
       id: created.record.id,
     });
-    expect(await deliveries.findByProviderMessageId(tenantB, 'msg-1')).toBeNull();
+    expect(await deliveries.findByProviderMessageId(tenantB, 'fake', 'msg-1')).toBeNull();
   });
 
   it('schedules retries and records terminal failures', async () => {

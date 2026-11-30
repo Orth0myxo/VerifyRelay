@@ -147,6 +147,21 @@ export class OtpService {
     return this.deps.challenges.findById(tenantId, challengeId);
   }
 
+  async getChallengeStatus(tenantId: string, challengeId: string): Promise<OtpChallenge | null> {
+    const challenge = await this.deps.challenges.findById(tenantId, challengeId);
+    if (!challenge) {
+      return null;
+    }
+
+    const now = this.now();
+    if (challenge.status === 'pending' && challenge.expiresAt.getTime() <= now.getTime()) {
+      await this.deps.challenges.markExpired(tenantId, challengeId, now);
+      return { ...challenge, status: 'expired', updatedAt: now };
+    }
+
+    return challenge;
+  }
+
   async verifyOtp(input: VerifyOtpInput): Promise<VerifyOtpResult> {
     const parsed = verifyOtpSchema.safeParse(input);
     if (!parsed.success) {

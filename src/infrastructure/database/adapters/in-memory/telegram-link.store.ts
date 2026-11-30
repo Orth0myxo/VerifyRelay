@@ -91,7 +91,7 @@ export class InMemoryTelegramLinkStore implements TelegramLinkStore {
 
   private findLinkByChatId(tenantId: string, chatId: string): TelegramLink | undefined {
     for (const link of this.links.values()) {
-      if (link.tenantId === tenantId && link.chatId === chatId) {
+      if (link.tenantId === tenantId && link.chatId === chatId && link.status === 'active') {
         return link;
       }
     }

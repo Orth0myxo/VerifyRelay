@@ -35,6 +35,51 @@ describe('TelegramProvider', () => {
     expect(String(body.text)).toContain('112233');
   });
 
+  it('persists only safe metadata from an accepted response', async () => {
+    const http = new FakeHttpClient(
+      jsonResponse(200, {
+        ok: true,
+        result: {
+          message_id: 42,
+          date: 1710000000,
+          text: 'Your OTP is 112233',
+          chat: { id: 123456789, first_name: 'Ada', username: 'ada' },
+          from: { id: 987654321, username: 'bot' },
+        },
+        description: 'sent to 123456789',
+      }),
+    );
+    const result = await buildProvider(http).sendMessage(sendRequest);
+
+    expect(result).toMatchObject({
+      outcome: 'accepted',
+      providerMessageId: '42',
+      response: { ok: true, result: { message_id: 42, date: 1710000000 } },
+    });
+    expect(JSON.stringify(result)).not.toContain('112233');
+    expect(JSON.stringify(result)).not.toContain('123456789');
+    expect(JSON.stringify(result)).not.toContain('Ada');
+    expect(JSON.stringify(result)).not.toContain('987654321');
+  });
+
+  it('does not expose Telegram response bodies in failures', async () => {
+    const http = new FakeHttpClient(
+      jsonResponse(502, {
+        ok: false,
+        description: 'failed for chat 123456789 with text 112233',
+      }),
+    );
+    const result = await buildProvider(http).sendMessage(sendRequest);
+
+    expect(result).toMatchObject({
+      outcome: 'transient_error',
+      code: 'telegram_http_502',
+      message: 'Telegram request failed',
+    });
+    expect(JSON.stringify(result)).not.toContain('112233');
+    expect(JSON.stringify(result)).not.toContain('123456789');
+  });
+
   it('rejects non-Telegram channels and non-numeric chat ids', async () => {
     const http = new FakeHttpClient();
     const provider = buildProvider(http);

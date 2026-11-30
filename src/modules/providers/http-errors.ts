@@ -1,5 +1,20 @@
 import type { ProviderSendResult } from './types.js';
 
+export function providerHttpFailureMessage(status: number): string {
+  return `Provider request failed with HTTP ${status}`;
+}
+
+export function sanitizeProviderCode(value: string | undefined, fallback: string): string {
+  const normalized = (value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+
+  return normalized || fallback;
+}
+
 export function classifyHttpFailure(
   status: number,
   code: string,

@@ -17,6 +17,7 @@ describe('runtime container', () => {
     const container = createContainer(env());
 
     expect(container.database).toBeUndefined();
+    expect(container.redis).toBeUndefined();
     expect(container.appServices.otp).toBeDefined();
     expect(container.appServices.delivery).toBeDefined();
     expect(container.telegram).toBeNull();

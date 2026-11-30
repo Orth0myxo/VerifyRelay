@@ -92,7 +92,11 @@ export function createApp(options: CreateAppOptions = {}): FastifyInstance {
   if (options.services) {
     registerRawBodyParser(app);
     const services = options.services;
-    void app.register(otpRoutes, { prefix: '/v1', ...services });
+    void app.register(otpRoutes, {
+      prefix: '/v1',
+      ...services,
+      telegramLinking: services.telegram?.linking ?? null,
+    });
     if (services.telegram) {
       void app.register(telegramRoutes, {
         prefix: '/v1',

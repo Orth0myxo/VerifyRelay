@@ -138,6 +138,100 @@ describe('InMemoryDeliveryStore', () => {
     ).toBeNull();
   });
 
+  it('finds the latest delivery for a challenge by code version and creation time', async () => {
+    const store = new InMemoryDeliveryStore();
+    await store.create(input({ id: 'dlv_1', idempotencyKey: 'otp:ch_1:v1' }));
+    await store.create(
+      input({
+        id: 'dlv_2',
+        idempotencyKey: 'otp:ch_1:v2',
+        codeVersion: 2,
+        now: LATER,
+      }),
+    );
+    await store.create(
+      input({
+        id: 'dlv_3',
+        idempotencyKey: 'otp:ch_1:v3',
+        codeVersion: 2,
+        now: new Date(LATER.getTime() + 1_000),
+      }),
+    );
+
+    await expect(store.findByChallengeId('tenant-a', 'ch_1')).resolves.toMatchObject({
+      id: 'dlv_3',
+      codeVersion: 2,
+    });
+    await expect(store.findByChallengeId('tenant-b', 'ch_1')).resolves.toBeNull();
+    await expect(store.findByChallengeId('tenant-a', 'missing')).resolves.toBeNull();
+  });
+  it('looks up provider message ids within a tenant and provider', async () => {
+    const store = new InMemoryDeliveryStore();
+    await store.create(input({ id: 'dlv_1', provider: 'fake', idempotencyKey: 'idem-1' }));
+    await store.create(input({ id: 'dlv_2', provider: 'other', idempotencyKey: 'idem-2' }));
+    await store.markProcessing('tenant-a', 'dlv_1', LATER);
+    await store.markProcessing('tenant-a', 'dlv_2', LATER);
+    await store.markAccepted('tenant-a', 'dlv_1', { providerMessageId: 'shared', at: LATER });
+    await store.markAccepted('tenant-a', 'dlv_2', { providerMessageId: 'shared', at: LATER });
+
+    await expect(
+      store.findByProviderMessageId('tenant-a', 'fake', 'shared'),
+    ).resolves.toMatchObject({
+      id: 'dlv_1',
+    });
+    await expect(
+      store.findByProviderMessageId('tenant-a', 'other', 'shared'),
+    ).resolves.toMatchObject({ id: 'dlv_2' });
+    await expect(
+      store.findByProviderMessageId('tenant-a', 'missing', 'shared'),
+    ).resolves.toBeNull();
+    await expect(store.findByProviderMessageId('tenant-b', 'fake', 'shared')).resolves.toBeNull();
+  });
+
+  it('reconciles unknown deliveries from later provider callbacks', async () => {
+    const store = new InMemoryDeliveryStore();
+    await store.create(input());
+    await store.markProcessing('tenant-a', 'dlv_1', LATER);
+    await store.markAccepted('tenant-a', 'dlv_1', { providerMessageId: 'msg_1', at: LATER });
+    await store.markUnknown('tenant-a', 'dlv_1', {
+      code: 'provider_unknown',
+      reason: 'ambiguous',
+      at: LATER,
+    });
+
+    const delivered = await store.markDelivered('tenant-a', 'dlv_1', LATER);
+    expect(delivered).toMatchObject({ state: 'delivered', deliveredAt: LATER });
+  });
+
+  it('allows unknown deliveries to be accepted or failed', async () => {
+    const store = new InMemoryDeliveryStore();
+    await store.create(input({ id: 'dlv_1', idempotencyKey: 'idem-1' }));
+    await store.create(input({ id: 'dlv_2', idempotencyKey: 'idem-2' }));
+    await store.markProcessing('tenant-a', 'dlv_1', LATER);
+    await store.markProcessing('tenant-a', 'dlv_2', LATER);
+    await store.markUnknown('tenant-a', 'dlv_1', {
+      code: 'provider_unknown',
+      reason: 'ambiguous',
+      at: LATER,
+    });
+    await store.markUnknown('tenant-a', 'dlv_2', {
+      code: 'provider_unknown',
+      reason: 'ambiguous',
+      at: LATER,
+    });
+
+    await expect(
+      store.markAccepted('tenant-a', 'dlv_1', { providerMessageId: 'msg_late', at: LATER }),
+    ).resolves.toMatchObject({ state: 'accepted', providerMessageId: 'msg_late' });
+    await expect(
+      store.markFailed('tenant-a', 'dlv_2', {
+        code: 'provider_failed',
+        reason: 'rejected',
+        at: LATER,
+      }),
+    ).resolves.toMatchObject({ state: 'failed', failureCode: 'provider_failed' });
+  });
+
   it('never returns records across tenants', async () => {
     const store = new InMemoryDeliveryStore();
     await store.create(input());

@@ -88,11 +88,13 @@ change):
   private, link-local, CGNAT, documentation and multicast addresses.
 - Resolves the hostname and rejects if **any** address is private; resolution failures are
   rejected.
+- `SafeWebhookHttpClient` pins the validated address through Node's `lookup` callback, so
+  the socket connects to the same address that was checked. This closes the DNS rebinding
+  gap between validation and connection.
 - Optional `WEBHOOK_ALLOWED_HOSTS` comma-separated allowlist (exact host or subdomain).
 - Redirects are not followed (`redirect: 'manual'`), preventing redirect-based SSRF.
 
-DNS rebinding between validation and connection is reduced but not fully eliminated by
-re-resolving on each attempt. A network egress policy is still recommended in production.
+A network egress policy is still recommended in production.
 
 ## Configuration
 
@@ -115,7 +117,7 @@ is configured.
 Both tables are tenant-scoped and protected by RLS in
 `migrations/0004_outbound_webhooks.sql`.
 
-## Not yet done
+## Status and remaining gaps
 
 - Endpoint registration is exposed at `POST/GET /v1/webhooks/endpoints` and
   `DELETE /v1/webhooks/endpoints/:id` (scope `admin`).
@@ -124,7 +126,11 @@ Both tables are tenant-scoped and protected by RLS in
 - No event type registry or schema validation per event type yet.
 - Secret rotation currently requires creating a new endpoint (the old secret is not
   versioned).
-- Delivery events are not automatically emitted from `OtpService`/`DeliveryService`; the
-  composition root must call `publish` at the desired lifecycle points.
+- `DeliveryService` and `ProviderWebhookService` publish delivery lifecycle events through
+  a `DeliveryEventPublisher`; the composition root binds it to `OutboundWebhookService`.
+  Event types are `otp.delivery.<state>` for queued, accepted, sent, delivered, failed,
+  expired and unknown. Event keys are `delivery:<deliveryId>:<state>`, and payloads carry
+  only delivery/challenge ids, channel, provider, state, attempt, optional failure code and
+  timestamp.
 - Outbox retention is implemented by the worker retention job; the reaper resets stale
   `delivering` rows after 10 minutes.

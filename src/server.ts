@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { createContainer } from './composition/container.js';
 import { createLogger } from './infrastructure/logging/logger.js';
+import { createDependencyProbes } from './modules/monitoring/dependency-probes.js';
 
 const env = loadEnv();
 
@@ -13,10 +14,16 @@ const logger = createLogger({
   pretty: env.NODE_ENV === 'development',
 });
 
-const container = createContainer(env);
-const readinessProbes = container.database
-  ? [{ name: 'database', check: () => container.database!.ping() }]
-  : [];
+const container = createContainer(env, {
+  onEventError: (error, event) => {
+    logger.error({ err: error, eventKey: event.key }, 'delivery event publication failed');
+  },
+});
+const readinessProbes = createDependencyProbes({
+  database: container.database,
+  redis: container.redis,
+  required: env.NODE_ENV === 'production',
+});
 
 const app = createApp({
   serviceName: env.SERVICE_NAME,

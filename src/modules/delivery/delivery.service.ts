@@ -4,8 +4,11 @@ import type { ChallengeStore } from '../../infrastructure/database/interfaces/ch
 import type { DeliveryStore } from '../../infrastructure/database/interfaces/delivery-store.js';
 import { internal } from '../../shared/errors/index.js';
 import type { OtpChallenge, OtpChannel } from '../otp/types.js';
+import { redactProviderResponse } from '../providers/redaction.js';
 import type { Provider, ProviderSendResult } from '../providers/types.js';
 import { isTerminalDeliveryState } from './delivery-state.js';
+import { publishDeliveryEvent } from './events.js';
+import type { DeliveryEventErrorHandler, DeliveryEventPublisher } from './events.js';
 import { deliveryIdempotencyKey } from './idempotency.js';
 import type { PayloadCipher } from './payload-cipher.js';
 import type { DeliveryQueue, DeliveryQueueJob } from './queue.js';
@@ -45,6 +48,8 @@ export interface DeliveryServiceOptions {
   maxAttempts?: number;
   retryBaseSeconds?: number;
   retryMaxSeconds?: number;
+  events?: DeliveryEventPublisher | null;
+  onEventError?: DeliveryEventErrorHandler;
 }
 
 export class DeliveryService {
@@ -58,6 +63,8 @@ export class DeliveryService {
   private readonly maxAttempts: number;
   private readonly retryBaseSeconds: number;
   private readonly retryMaxSeconds: number;
+  private readonly events: DeliveryEventPublisher | null;
+  private readonly onEventError: DeliveryEventErrorHandler | undefined;
 
   constructor(options: DeliveryServiceOptions) {
     this.deliveries = options.deliveries;
@@ -69,6 +76,8 @@ export class DeliveryService {
     this.maxAttempts = options.maxAttempts ?? 3;
     this.retryBaseSeconds = options.retryBaseSeconds ?? 30;
     this.retryMaxSeconds = options.retryMaxSeconds ?? 900;
+    this.events = options.events ?? null;
+    this.onEventError = options.onEventError;
 
     const providers = Array.isArray(options.providers)
       ? options.providers
@@ -123,9 +132,17 @@ export class DeliveryService {
       };
 
       await this.enqueuePayload(payload);
+      await this.publish(record);
     }
 
     return record;
+  }
+
+  async findLatestForChallenge(
+    tenantId: string,
+    challengeId: string,
+  ): Promise<DeliveryRecord | null> {
+    return this.deliveries.findByChallengeId(tenantId, challengeId);
   }
 
   async processJob(job: DeliveryQueueJob): Promise<ProcessDeliveryResult> {
@@ -211,41 +228,44 @@ export class DeliveryService {
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Provider call threw';
-      await this.deliveries.markUnknown(data.tenantId, data.deliveryId, {
+      const unknown = await this.deliveries.markUnknown(data.tenantId, data.deliveryId, {
         code: 'provider_exception',
         reason,
         at: now,
       });
+      await this.publish(unknown);
       await this.queue.deadLetter(job, 'provider_exception');
       return { outcome: 'unknown', deliveryId: data.deliveryId, failureCode: 'provider_exception' };
     }
 
     switch (result.outcome) {
       case 'accepted': {
-        await this.deliveries.markAccepted(data.tenantId, data.deliveryId, {
+        const accepted = await this.deliveries.markAccepted(data.tenantId, data.deliveryId, {
           providerMessageId: result.providerMessageId,
-          providerResponse: result.response,
+          providerResponse: redactProviderResponse(result.response),
           at: now,
         });
+        await this.publish(accepted);
         return { outcome: 'accepted', deliveryId: data.deliveryId };
       }
       case 'permanent_error': {
         return this.fail(record, result.code, result.message, job);
       }
       case 'unknown': {
-        await this.deliveries.markUnknown(data.tenantId, data.deliveryId, {
+        const unknown = await this.deliveries.markUnknown(data.tenantId, data.deliveryId, {
           code: result.code,
           reason: result.message,
           at: now,
         });
+        await this.publish(unknown);
         await this.queue.deadLetter(job, result.code);
         return { outcome: 'unknown', deliveryId: data.deliveryId, failureCode: result.code };
       }
       case 'transient_error': {
         if (data.attempt < data.maxAttempts) {
-          const delaySeconds = Math.max(
-            0,
-            result.retryAfterSeconds ?? this.retryDelaySeconds(data.attempt),
+          const delaySeconds = Math.min(
+            this.retryMaxSeconds,
+            Math.max(0, result.retryAfterSeconds ?? this.retryDelaySeconds(data.attempt)),
           );
           const nextAttemptAt = new Date(now.getTime() + delaySeconds * 1000);
           const updated = await this.deliveries.scheduleRetry(data.tenantId, data.deliveryId, {
@@ -268,12 +288,14 @@ export class DeliveryService {
               { ...data, attempt: updated.attempt, maxAttempts: updated.maxAttempts },
               delaySeconds,
             );
+            await this.publish(updated);
           } catch {
-            await this.deliveries.markFailed(data.tenantId, data.deliveryId, {
+            const failed = await this.deliveries.markFailed(data.tenantId, data.deliveryId, {
               code: 'enqueue_failed',
               reason: 'Failed to enqueue retry job',
               at: now,
             });
+            await this.publish(failed);
             await this.queue.deadLetter(job, 'enqueue_failed');
             return {
               outcome: 'failed',
@@ -337,6 +359,7 @@ export class DeliveryService {
       return { outcome: 'ignored', deliveryId: record.id, reason: 'failure_state_changed' };
     }
 
+    await this.publish(updated);
     await this.queue.deadLetter(job, code);
     return { outcome: 'failed', deliveryId: record.id, failureCode: code };
   }
@@ -356,7 +379,12 @@ export class DeliveryService {
       return { outcome: 'ignored', deliveryId: record.id, reason: 'expiry_state_changed' };
     }
 
+    await this.publish(updated);
     return { outcome: 'expired', deliveryId: record.id, failureCode: code };
+  }
+
+  private async publish(record: DeliveryRecord | null): Promise<void> {
+    await publishDeliveryEvent(this.events, this.onEventError, record);
   }
 
   private retryDelaySeconds(attempt: number): number {

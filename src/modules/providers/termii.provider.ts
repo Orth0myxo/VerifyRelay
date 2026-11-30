@@ -1,6 +1,11 @@
 import type { HttpClient } from '../../infrastructure/http/http-client.js';
 import { parseJsonBody } from '../../infrastructure/http/http-client.js';
-import { classifyHttpFailure, errorMessage } from './http-errors.js';
+import {
+  classifyHttpFailure,
+  errorMessage,
+  providerHttpFailureMessage,
+  sanitizeProviderCode,
+} from './http-errors.js';
 import { formatOtpMessage } from './message.js';
 import type {
   Provider,
@@ -11,6 +16,7 @@ import type {
   ProviderWebhookRequest,
   ValidatedProviderEvent,
 } from './types.js';
+import { redactProviderResponse } from './redaction.js';
 import { headerValue, verifyWebhookSignature } from './webhook-signature.js';
 
 export interface TermiiProviderOptions {
@@ -113,7 +119,7 @@ export class TermiiProvider implements Provider {
         return classifyHttpFailure(
           response.status,
           `termii_http_${response.status}`,
-          response.body.slice(0, 500),
+          providerHttpFailureMessage(response.status),
         );
       }
 
@@ -130,14 +136,14 @@ export class TermiiProvider implements Provider {
         return {
           outcome: 'accepted',
           providerMessageId: String(body.message_id),
-          response: body,
+          response: redactProviderResponse(body),
         };
       }
 
       return {
         outcome: 'permanent_error',
-        code: body.code ? `termii_${body.code}` : 'termii_rejected',
-        message: body.message ?? 'Termii rejected the message',
+        code: `termii_${sanitizeProviderCode(body.code, 'rejected')}`,
+        message: 'Termii rejected the message',
       };
     } catch (error) {
       return {
@@ -205,7 +211,7 @@ export class TermiiProvider implements Provider {
         typeof body.status === 'string' ? body.status : (body.message_status as string | undefined),
       ),
       occurredAt,
-      response: body,
+      response: redactProviderResponse(body),
     };
   }
 
@@ -215,14 +221,14 @@ export class TermiiProvider implements Provider {
       return {
         outcome: 'accepted',
         providerMessageId: String(body.message_id),
-        response: body,
+        response: redactProviderResponse(body),
       };
     }
 
     return {
       outcome: 'unknown',
       code: 'termii_unrecognized_response',
-      message: body?.message ?? 'Unrecognized Termii response',
+      message: 'Unrecognized Termii response',
     };
   }
 }

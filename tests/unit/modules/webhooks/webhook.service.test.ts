@@ -7,7 +7,10 @@ import { FakeHttpClient, jsonResponse, textResponse } from '../../../helpers/fak
 const now = new Date('2026-01-01T00:00:00.000Z');
 const cipher = new AesGcmPayloadCipher(Buffer.alloc(32, 7));
 
-function build(http = new FakeHttpClient(), options: { maxAttempts?: number } = {}) {
+function build(
+  http = new FakeHttpClient(),
+  options: { maxAttempts?: number; retryMaxSeconds?: number } = {},
+) {
   let current = now;
   const store = new InMemoryWebhookStore();
   const service = new OutboundWebhookService({
@@ -17,6 +20,7 @@ function build(http = new FakeHttpClient(), options: { maxAttempts?: number } = 
     now: () => current,
     maxAttempts: options.maxAttempts ?? 3,
     retryBaseSeconds: 30,
+    retryMaxSeconds: options.retryMaxSeconds ?? 3600,
     timeoutMs: 1000,
   });
   return {
@@ -138,6 +142,30 @@ describe('OutboundWebhookService', () => {
     advance(31);
     const second = await service.processDue('tenant-1');
     expect(second[0]).toMatchObject({ status: 'delivered', attempts: 2 });
+  });
+
+  it('clamps Retry-After to the configured maximum', async () => {
+    const http = new FakeHttpClient(
+      { status: 503, headers: { 'retry-after': '99999' }, body: '' },
+      { status: 503, headers: {}, body: '' },
+    );
+    const { service, advance } = build(http, { retryMaxSeconds: 60 });
+    await endpoint(service);
+    const published = await service.publish({
+      tenantId: 'tenant-1',
+      type: 'otp.verified',
+      key: 'event-1',
+      data: {},
+    });
+
+    await service.processDue('tenant-1');
+
+    const deliveryId = published.deliveries[0]!.delivery.id;
+    const pending = await service.getDelivery('tenant-1', deliveryId);
+    expect(pending?.nextAttemptAt.getTime()).toBe(now.getTime() + 60_000);
+    advance(60);
+    const second = await service.processDue('tenant-1');
+    expect(second[0]).toMatchObject({ status: 'pending' });
   });
 
   it('fails permanent 4xx responses without retrying', async () => {

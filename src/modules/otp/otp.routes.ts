@@ -11,6 +11,7 @@ import { selectSmsProviderName } from '../providers/selection.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import type { TelegramLinkingService } from '../telegram/telegram-linking.service.js';
 import type { OtpService } from './otp.service.js';
+import { maskDestination } from './masking.js';
 import type { OtpChannel, OtpPolicy } from './types.js';
 import type { TenantConfig } from '../tenants/types.js';
 
@@ -22,6 +23,10 @@ const requestBodySchema = z.object({
 });
 
 const resendBodySchema = z.object({
+  challengeId: z.string().min(1).max(128),
+});
+
+const statusParamsSchema = z.object({
   challengeId: z.string().min(1).max(128),
 });
 
@@ -65,7 +70,8 @@ function selectProvider(
     return 'telegram';
   }
 
-  const name = selectSmsProviderName(config, providers.names(), explicitProvider ?? null);
+  const smsProviderNames = providers.names().filter((name) => name !== 'telegram');
+  const name = selectSmsProviderName(config, smsProviderNames, explicitProvider ?? null);
   if (!name) {
     throw badRequest('No SMS provider is configured for this tenant');
   }
@@ -143,7 +149,7 @@ export async function otpRoutes(app: FastifyInstance, deps: OtpRouteDependencies
         {
           challengeId: result.challenge.id,
           channel: result.challenge.channel,
-          destination: result.challenge.destination,
+          destination: maskDestination(result.challenge.destination),
           status: result.challenge.status,
           expiresAt: result.challenge.expiresAt,
           delivery: {
@@ -177,7 +183,14 @@ export async function otpRoutes(app: FastifyInstance, deps: OtpRouteDependencies
         throw notFound('Challenge not found');
       }
 
-      const provider = selectProvider(config, providers, existing.channel);
+      const latestDelivery = await delivery.findLatestForChallenge(auth.tenantId, existing.id);
+      const previousProvider =
+        latestDelivery &&
+        latestDelivery.channel === existing.channel &&
+        providers.has(latestDelivery.provider)
+          ? latestDelivery.provider
+          : undefined;
+      const provider = selectProvider(config, providers, existing.channel, previousProvider);
       const result = await otp.resendOtp({
         tenantId: auth.tenantId,
         challengeId: parsed.data.challengeId,
@@ -197,7 +210,7 @@ export async function otpRoutes(app: FastifyInstance, deps: OtpRouteDependencies
           {
             challengeId: result.challenge.id,
             channel: result.challenge.channel,
-            destination: result.challenge.destination,
+            destination: maskDestination(result.challenge.destination),
             status: result.challenge.status,
             expiresAt: result.challenge.expiresAt,
             delivery: {
@@ -205,6 +218,48 @@ export async function otpRoutes(app: FastifyInstance, deps: OtpRouteDependencies
               state: deliveryRecord.state,
               provider: deliveryRecord.provider,
             },
+          },
+          request.id,
+        ),
+      );
+    },
+  );
+
+  app.get(
+    '/otp/:challengeId/status',
+    { preHandler: [authenticate, requireScopes(['otp:status'])] },
+    async (request, reply) => {
+      const auth = request.auth as AuthContext;
+      const parsed = statusParamsSchema.safeParse(request.params);
+      if (!parsed.success) {
+        throw badRequest('Invalid OTP status request', parsed.error.flatten());
+      }
+
+      const challenge = await otp.getChallengeStatus(auth.tenantId, parsed.data.challengeId);
+      if (!challenge) {
+        throw notFound('Challenge not found');
+      }
+
+      const deliveryRecord = await delivery.findLatestForChallenge(auth.tenantId, challenge.id);
+
+      return reply.send(
+        success(
+          {
+            challengeId: challenge.id,
+            channel: challenge.channel,
+            status: challenge.status,
+            expiresAt: challenge.expiresAt,
+            delivery: deliveryRecord
+              ? {
+                  id: deliveryRecord.id,
+                  state: deliveryRecord.state,
+                  provider: deliveryRecord.provider,
+                  attempt: deliveryRecord.attempt,
+                  updatedAt: deliveryRecord.updatedAt,
+                  deliveredAt: deliveryRecord.deliveredAt,
+                  failureCode: deliveryRecord.failureCode,
+                }
+              : null,
           },
           request.id,
         ),

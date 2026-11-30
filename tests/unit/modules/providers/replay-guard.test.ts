@@ -31,4 +31,35 @@ describe('InMemoryReplayGuard', () => {
     await expect(second.checkAndRemember('event-1', LATER, NOW)).resolves.toBe(false);
     await expect(first.checkAndRemember('event-1', LATER, NOW)).resolves.toBe(true);
   });
+
+  it('forgets a key so a failed event can be retried', async () => {
+    const guard = new InMemoryReplayGuard();
+
+    await guard.checkAndRemember('event-1', LATER, NOW);
+    await guard.forget('event-1');
+
+    await expect(guard.checkAndRemember('event-1', LATER, NOW)).resolves.toBe(false);
+  });
+
+  it('evicts the oldest entry when the cap is reached', async () => {
+    const guard = new InMemoryReplayGuard(2);
+
+    await guard.checkAndRemember('first', LATER, NOW);
+    await guard.checkAndRemember('second', LATER, NOW);
+    await guard.checkAndRemember('third', LATER, NOW);
+
+    await expect(guard.checkAndRemember('second', LATER, NOW)).resolves.toBe(true);
+    await expect(guard.checkAndRemember('third', LATER, NOW)).resolves.toBe(true);
+    await expect(guard.checkAndRemember('first', LATER, NOW)).resolves.toBe(false);
+  });
+
+  it('never exceeds the cap even when every entry is live', async () => {
+    const guard = new InMemoryReplayGuard(1);
+
+    await guard.checkAndRemember('first', LATER, NOW);
+    await guard.checkAndRemember('second', LATER, NOW);
+
+    await expect(guard.checkAndRemember('second', LATER, NOW)).resolves.toBe(true);
+    await expect(guard.checkAndRemember('first', LATER, NOW)).resolves.toBe(false);
+  });
 });

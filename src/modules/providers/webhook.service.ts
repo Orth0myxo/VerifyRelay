@@ -1,7 +1,10 @@
 import type { DeliveryStore } from '../../infrastructure/database/interfaces/delivery-store.js';
 import { notFound, unauthorized } from '../../shared/errors/index.js';
+import { publishDeliveryEvent } from '../delivery/events.js';
+import type { DeliveryEventErrorHandler, DeliveryEventPublisher } from '../delivery/events.js';
 import type { DeliveryRecord, DeliveryState } from '../delivery/types.js';
 import type { ProviderRegistry } from './registry.js';
+import { redactProviderResponse } from './redaction.js';
 import { InMemoryReplayGuard } from './replay-guard.js';
 import type { ReplayGuard } from './replay-guard.js';
 import type { ProviderWebhookRequest, ValidatedProviderEvent } from './types.js';
@@ -13,6 +16,8 @@ export interface ProviderWebhookServiceOptions {
   replayGuard?: ReplayGuard;
   maxEventAgeSeconds?: number;
   replayTtlSeconds?: number;
+  events?: DeliveryEventPublisher | null;
+  onEventError?: DeliveryEventErrorHandler;
 }
 
 export interface ProviderWebhookInput {
@@ -34,6 +39,8 @@ export class ProviderWebhookService {
   private readonly replayGuard: ReplayGuard;
   private readonly maxEventAgeSeconds: number;
   private readonly replayTtlSeconds: number;
+  private readonly events: DeliveryEventPublisher | null;
+  private readonly onEventError: DeliveryEventErrorHandler | undefined;
 
   constructor(options: ProviderWebhookServiceOptions) {
     this.providers = options.providers;
@@ -42,6 +49,8 @@ export class ProviderWebhookService {
     this.replayGuard = options.replayGuard ?? new InMemoryReplayGuard();
     this.maxEventAgeSeconds = options.maxEventAgeSeconds ?? 3600;
     this.replayTtlSeconds = options.replayTtlSeconds ?? 3600;
+    this.events = options.events ?? null;
+    this.onEventError = options.onEventError;
   }
 
   async handle(input: ProviderWebhookInput): Promise<ProviderWebhookResult> {
@@ -57,6 +66,7 @@ export class ProviderWebhookService {
 
     const delivery = await this.deliveries.findByProviderMessageId(
       input.tenantId,
+      input.provider,
       event.providerMessageId,
     );
     if (!delivery) {
@@ -70,6 +80,7 @@ export class ProviderWebhookService {
     }
 
     const replayKey = [
+      input.tenantId,
       input.provider,
       event.providerMessageId,
       event.status,
@@ -84,16 +95,26 @@ export class ProviderWebhookService {
       return { deliveryId: delivery.id, status: delivery.state, changed: false };
     }
 
-    const changed = await this.applyEvent(delivery, event);
+    let changes: DeliveryRecord[];
+    try {
+      changes = await this.applyEvent(delivery, event);
+    } catch (error) {
+      await this.replayGuard.forget(replayKey);
+      throw error;
+    }
+
+    for (const record of changes) {
+      await publishDeliveryEvent(this.events, this.onEventError, record);
+    }
 
     const latest = (await this.deliveries.findById(input.tenantId, delivery.id)) ?? delivery;
-    return { deliveryId: delivery.id, status: latest.state, changed };
+    return { deliveryId: delivery.id, status: latest.state, changed: changes.length > 0 };
   }
 
   private async applyEvent(
     delivery: DeliveryRecord,
     event: ValidatedProviderEvent,
-  ): Promise<boolean> {
+  ): Promise<DeliveryRecord[]> {
     const at = event.occurredAt ?? this.now();
     const tenantId = delivery.tenantId;
     const deliveryId = delivery.id;
@@ -101,23 +122,31 @@ export class ProviderWebhookService {
     switch (event.status) {
       case 'accepted': {
         const accepted = await this.ensureAccepted(delivery, event, at);
-        return accepted !== null;
+        return accepted?.changed ? [accepted.record] : [];
       }
       case 'sent': {
         const accepted = await this.ensureAccepted(delivery, event, at);
         if (!accepted) {
-          return false;
+          return [];
         }
+        const changes = accepted.changed ? [accepted.record] : [];
         const sent = await this.deliveries.markSent(tenantId, deliveryId, at);
-        return sent !== null;
+        if (sent) {
+          changes.push(sent);
+        }
+        return changes;
       }
       case 'delivered': {
         const accepted = await this.ensureAccepted(delivery, event, at);
         if (!accepted) {
-          return false;
+          return [];
         }
+        const changes = accepted.changed ? [accepted.record] : [];
         const delivered = await this.deliveries.markDelivered(tenantId, deliveryId, at);
-        return delivered !== null;
+        if (delivered) {
+          changes.push(delivered);
+        }
+        return changes;
       }
       case 'failed': {
         const failed = await this.deliveries.markFailed(tenantId, deliveryId, {
@@ -125,7 +154,7 @@ export class ProviderWebhookService {
           reason: 'Provider reported delivery failure',
           at,
         });
-        return failed !== null;
+        return failed ? [failed] : [];
       }
       case 'unknown': {
         if (delivery.state === 'queued') {
@@ -136,7 +165,7 @@ export class ProviderWebhookService {
           reason: 'Provider reported an unknown status',
           at,
         });
-        return unknown !== null;
+        return unknown ? [unknown] : [];
       }
     }
   }
@@ -145,23 +174,27 @@ export class ProviderWebhookService {
     delivery: DeliveryRecord,
     event: ValidatedProviderEvent,
     at: Date,
-  ): Promise<DeliveryRecord | null> {
+  ): Promise<{ record: DeliveryRecord; changed: boolean } | null> {
     if (
       delivery.state === 'accepted' ||
       delivery.state === 'sent' ||
       delivery.state === 'delivered'
     ) {
-      return delivery;
+      return { record: delivery, changed: false };
     }
 
     if (delivery.state === 'queued') {
-      await this.deliveries.markProcessing(delivery.tenantId, delivery.id, at);
+      const processing = await this.deliveries.markProcessing(delivery.tenantId, delivery.id, at);
+      if (!processing) {
+        return null;
+      }
     }
 
-    return this.deliveries.markAccepted(delivery.tenantId, delivery.id, {
+    const accepted = await this.deliveries.markAccepted(delivery.tenantId, delivery.id, {
       providerMessageId: event.providerMessageId,
-      providerResponse: event.response,
+      providerResponse: redactProviderResponse(event.response),
       at,
     });
+    return accepted ? { record: accepted, changed: true } : null;
   }
 }

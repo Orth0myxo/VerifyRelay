@@ -76,6 +76,41 @@ describe('AfricasTalkingProvider', () => {
     });
   });
 
+  it('does not expose provider response bodies in HTTP failures', async () => {
+    const http = new FakeHttpClient(
+      jsonResponse(500, { message: 'failed for +254701234567 with code 654321' }),
+    );
+    const result = await buildProvider(http).sendMessage(sendRequest);
+
+    expect(result).toMatchObject({
+      outcome: 'transient_error',
+      code: 'africastalking_http_500',
+      message: 'Provider request failed with HTTP 500',
+    });
+    expect(JSON.stringify(result)).not.toContain('254701234567');
+    expect(JSON.stringify(result)).not.toContain('654321');
+  });
+
+  it('does not expose provider response bodies for rejected recipients', async () => {
+    const http = new FakeHttpClient(
+      jsonResponse(201, {
+        SMSMessageData: {
+          Message: 'failed for +254701234567 with code 654321',
+          Recipients: [{ status: 'Invalid', number: '+254701234567' }],
+        },
+      }),
+    );
+    const result = await buildProvider(http).sendMessage(sendRequest);
+
+    expect(result).toMatchObject({
+      outcome: 'permanent_error',
+      code: 'africastalking_invalid',
+      message: 'Africa\u2019s Talking rejected the message',
+    });
+    expect(JSON.stringify(result)).not.toContain('254701234567');
+    expect(JSON.stringify(result)).not.toContain('654321');
+  });
+
   it('classifies network errors as unknown', async () => {
     const http = new FakeHttpClient(new Error('ETIMEDOUT'));
     const result = await buildProvider(http).sendMessage(sendRequest);

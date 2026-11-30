@@ -43,8 +43,10 @@ the application still verifies the key hash in constant time.
 
 - Run migrations as the **table owner** (owner bypasses RLS unless `FORCE ROW LEVEL
 SECURITY` is set).
-- Run the application as a **separate non-owner role** so RLS is enforced.
-- Never grant the runtime role `BYPASSRLS`.
+- Run the application as **separate non-owner roles** so RLS is enforced: `otp_runtime` for
+  the API and `otp_worker` for the worker.
+- Only the worker role may execute the cross-tenant maintenance helpers.
+- Never grant either runtime role `BYPASSRLS`.
 
 ## Key columns
 

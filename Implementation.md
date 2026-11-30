@@ -325,6 +325,8 @@ GitHub Actions could not run on this host.
   bootstrap, worker and health checks.
 - Added `docs/testing/deferred-integration-tests.md` with the full deferred test matrix,
   exact service/credential requirements and commands.
+- Added `docs/testing/otp-infrastructure.postman_collection.json` with variable-only auth,
+  OTP, Telegram, provider callback and outbound webhook requests; it contains no secrets.
 - Updated README and architecture/security/operations docs to remove stale “not wired” and
   TASK 09 deferral claims.
 
@@ -332,7 +334,7 @@ GitHub Actions could not run on this host.
 
 - Raised Vitest `testTimeout`/`hookTimeout` from 20s to 60s because the first cold-start test
   can exceed 20s when the full suite runs in parallel on this host; steady-state tests remain
-  fast. The suite passes 228/228.
+  fast. The suite passed 228/228 at that point (246/246 after this change set).
 - Ran `format:check`, `lint`, `typecheck`, `build`, `test` and
   `npm audit --omit=dev`; no production vulnerabilities were reported.
 - Recorded Docker, PostgreSQL, Redis, provider, Telegram and outbound-webhook validation as
@@ -385,12 +387,48 @@ vulnerabilities). Local PostgreSQL, Redis and Docker remain unavailable; CI supp
 
 ---
 
+### 5.1 Post-review backend fixes (current change set)
+
+- Fixed Telegram OTP linking failures: `TelegramLinkingService.requireChatId` now raises a
+  `400 VALIDATION_ERROR` for a missing/revoked link instead of a `500`; genuine internal
+  errors still map to `500`. The OTP route now receives `telegram.linking` from the app
+  composition root.
+- Fixed resend provider selection: resend reuses the latest delivery provider when it is
+  still registered and the channel matches, then falls back to tenant primary/fallback
+  configuration. This preserves an explicit request-time provider across resend.
+- Added destination masking for OTP request/resend responses. Full destinations remain only
+  in storage and encrypted delivery payloads; request/resend expose the masked form and
+  status omits the destination entirely.
+- Added `GET /v1/otp/:challengeId/status` with `otp:status`, returning challenge status and
+  latest delivery state/provider/attempt/timestamps/failure code. It omits destination, OTP
+  code, hashes, provider message id and failure reason; cross-tenant/unknown ids return 404.
+- Added `DeliveryStore.findByChallengeId` to in-memory and Postgres stores, ordered by code
+  version, creation time and id.
+- Added `DeliveryEventPublisher` and `WebhookDeliveryEventPublisher`. Delivery and provider
+  webhook transitions now publish `otp.delivery.<state>` events through the outbox for
+  queued/accepted/sent/delivered/failed/expired/unknown. Event keys are
+  `delivery:<deliveryId>:<state>`; payloads exclude destination, code, hashes and failure
+  reason. Publisher failures are isolated via optional `onEventError`.
+- Added a non-owner runtime role: `deploy/postgres/runtime-role.sql`, Compose
+  `runtime-role` service, separate `POSTGRES_RUNTIME_USER`/`POSTGRES_RUNTIME_PASSWORD`, and
+  runtime `DATABASE_URL` for API/worker. Migrations and bootstrap remain owner-only; CI
+  bootstraps through the `migrate` service and checks that the runtime role cannot read
+  `_migrations`.
+- Updated OpenAPI, integration quickstart, Docker deployment docs, architecture webhook /
+  delivery docs, `.env.example`, Postman collection, and regression tests.
+- Verification for this change set: `npm run format:check`, `npm run lint`,
+  `npm run typecheck`, `npm run build` and `npm test` pass (`295/295` tests).
+  `npm audit --omit=dev` could not reach the npm audit endpoint from this host; it is not a
+  reported vulnerability result and should be rerun in CI. Docker/Compose and live
+  PostgreSQL/Redis/provider validation remain deferred; no live SMS/Telegram or provider
+  charges were used. Changes are ready for review.
+
 ## 6. Next task
 
-Implementation is complete. CI now passes all three jobs; remaining validation is
-live-provider and production-role checks:
+The previous CI run passed all three jobs; the rebased branch must pass the same jobs.
+Remaining validation is live-provider and production-role checks:
 
-- PostgreSQL 16+ for migrations `0001`–`0005`, RLS checks, Postgres stores and retention.
+- PostgreSQL 16+ for migrations `0001`–`0006`, RLS checks, Postgres stores and retention.
 - Redis 7+ for rate limiting, BullMQ delivery jobs and the worker.
 - Live/sandbox Termii and Africa's Talking credentials for real SMS and callbacks.
 - A Telegram bot token and public HTTPS webhook for linking/delivery.
@@ -402,7 +440,7 @@ live-provider and production-role checks:
 
 ## 7. Next steps
 
-1. Provision PostgreSQL with a non-owner runtime role for production-like RLS validation.
+1. Validate the non-owner runtime roles against a live PostgreSQL instance for production-like RLS validation.
 2. Supply provider and Telegram credentials only when real delivery testing is approved.
 3. Keep this log updated after every change.
 
@@ -415,8 +453,9 @@ live-provider and production-role checks:
 - Integration tests run in CI with PostgreSQL/Redis and passed 24/24 in run `46289713000`.
   They still skip locally when services are absent; unit tests remain mandatory.
 - GitHub Actions run `46289713000` passed on `main`; future changes must be revalidated in CI.
-- Compose runs the API and worker as the migration owner. RLS tests use a separate non-owner
-  role via `SET ROLE`; production must use a non-owner runtime role.
+- Compose runs the API and worker as non-owner runtime roles; migrations and bootstrap run as
+  the owner. RLS tests use separate non-owner roles via `SET ROLE`. Production must use the
+  same owner/runtime split.
 - Cross-tenant OTP verification returns HTTP `200` with `data.status: "not_found"`, not `404`.
 - Real SMS testing is budget-capped (₦5,000) and must not be treated as proof of delivery
   unless provider delivery receipts are recorded.
@@ -430,7 +469,7 @@ live-provider and production-role checks:
   stable.
 - Do not pipe npm output to `tail` in this shell; the stream stays open and the command
   hangs. Run scripts directly.
-- TASK 02–09 Postgres adapters and migrations `0001`–`0005` are covered by the integration
+- TASK 02–09 Postgres adapters and migrations `0001`–`0006` are covered by the integration
   suite, which passes in CI. They have not been run against a locally installed PostgreSQL;
   run `npm run db:migrate` once a database is available.
 - Migrations are handwritten SQL with a checksum runner; `drizzle-kit` is intentionally not
@@ -441,7 +480,7 @@ live-provider and production-role checks:
   `withApiKeyLookup` does this before the auth query.
 - `PostgresChallengeStore` and `PostgresDeliveryStore` are covered by
   `tests/integration/database/stores.test.ts`, which passes in CI.
-  Apply migrations `0002`–`0005` before starting against an existing `0001` database.
+  Apply migrations `0002`–`0006` before starting against an existing `0001` database.
 - `OtpService.requestOtp` invalidates prior active challenges and then inserts the new one as
   two store calls. A failure between them can leave the recipient without an active
   challenge; the API layer does not wrap them in a transaction.
@@ -466,9 +505,11 @@ live-provider and production-role checks:
 - Telegram bot updates are linking events, not delivery receipts. `TelegramProvider`
   validates the webhook secret but returns `null`; `TelegramWebhookService` owns `/start`
   handling. There is no Telegram delivery-status reconciliation.
-- Outbound webhook routes and the outbox worker are wired. Postgres `WebhookStore` is covered
-  by `tests/integration/database/stores.test.ts`, which passes in CI, but no live customer
-  endpoint has been called.
+- Outbound webhook routes and the outbox worker are wired, and delivery transitions now
+  publish events. Postgres `WebhookStore` is covered by
+  `tests/integration/database/stores.test.ts`, which passes in CI, but no live customer
+  endpoint has been called; delivery-event publication is covered by unit tests with fake
+  publishers.
 - `WEBHOOK_ENCRYPTION_KEY` must be stable; losing it makes stored endpoint secrets
   undecryptable. Endpoint secret rotation requires creating a new endpoint.
 - The worker reaps webhook rows stuck in `delivering` after 10 minutes. Event type schemas

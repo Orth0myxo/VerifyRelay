@@ -5,11 +5,16 @@ format. No external collector, dashboard or OpenTelemetry exporter is configured
 
 ## Endpoints
 
-| Endpoint      | Purpose                                       | Auth |
-| ------------- | --------------------------------------------- | ---- |
-| `/v1/health`  | Liveness; process is running                  | None |
-| `/v1/ready`   | Readiness; configured probes (database, etc.) | None |
-| `/v1/metrics` | Prometheus text exposition                    | None |
+| Endpoint      | Purpose                                              | Auth |
+| ------------- | ---------------------------------------------------- | ---- |
+| `/v1/health`  | Liveness; process is running                         | None |
+| `/v1/ready`   | Readiness; database and Redis probes when configured | None |
+| `/v1/metrics` | Prometheus text exposition                           | None |
+
+The worker exposes `/v1/health` and `/v1/ready` on `WORKER_HEALTH_PORT` (default `3001`).
+Worker readiness also requires the worker startup to complete. In production, missing
+`DATABASE_URL` or `REDIS_URL` makes readiness fail rather than silently using in-memory
+fallbacks.
 
 `/v1/metrics` is disabled with `METRICS_ENABLED=false`. It is unauthenticated by design and
 must be reachable only from the internal network, a sidecar or a reverse proxy that enforces

@@ -87,7 +87,11 @@ export class PostgresTelegramLinkStore implements TelegramLinkStore {
         .select()
         .from(telegramLinks)
         .where(
-          and(eq(telegramLinks.tenantId, input.tenantId), eq(telegramLinks.chatId, input.chatId)),
+          and(
+            eq(telegramLinks.tenantId, input.tenantId),
+            eq(telegramLinks.chatId, input.chatId),
+            eq(telegramLinks.status, 'active'),
+          ),
         )
         .limit(1);
 

@@ -26,8 +26,10 @@ export interface ScheduleRetryInput {
 export interface DeliveryStore {
   create(input: CreateDeliveryInput): Promise<CreateDeliveryResult>;
   findById(tenantId: string, deliveryId: string): Promise<DeliveryRecord | null>;
+  findByChallengeId(tenantId: string, challengeId: string): Promise<DeliveryRecord | null>;
   findByProviderMessageId(
     tenantId: string,
+    provider: string,
     providerMessageId: string,
   ): Promise<DeliveryRecord | null>;
   markProcessing(tenantId: string, deliveryId: string, at: Date): Promise<DeliveryRecord | null>;

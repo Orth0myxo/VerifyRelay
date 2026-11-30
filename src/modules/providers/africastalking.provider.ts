@@ -1,6 +1,11 @@
 import type { HttpClient } from '../../infrastructure/http/http-client.js';
 import { parseJsonBody } from '../../infrastructure/http/http-client.js';
-import { classifyHttpFailure, errorMessage } from './http-errors.js';
+import {
+  classifyHttpFailure,
+  errorMessage,
+  providerHttpFailureMessage,
+  sanitizeProviderCode,
+} from './http-errors.js';
 import { formatOtpMessage } from './message.js';
 import type {
   Provider,
@@ -11,6 +16,7 @@ import type {
   ProviderWebhookRequest,
   ValidatedProviderEvent,
 } from './types.js';
+import { redactProviderResponse } from './redaction.js';
 import { headerValue, verifyWebhookSignature } from './webhook-signature.js';
 
 export interface AfricasTalkingProviderOptions {
@@ -124,7 +130,7 @@ export class AfricasTalkingProvider implements Provider {
         return classifyHttpFailure(
           response.status,
           `africastalking_http_${response.status}`,
-          response.body.slice(0, 500),
+          providerHttpFailureMessage(response.status),
         );
       }
 
@@ -135,16 +141,14 @@ export class AfricasTalkingProvider implements Provider {
         return {
           outcome: 'accepted',
           providerMessageId: recipient.messageId,
-          response: body,
+          response: redactProviderResponse(body),
         };
       }
 
       return {
         outcome: 'permanent_error',
-        code: recipient?.status
-          ? `africastalking_${recipient.status.toLowerCase()}`
-          : 'africastalking_rejected',
-        message: body?.SMSMessageData?.Message ?? 'Africa\u2019s Talking rejected the message',
+        code: `africastalking_${sanitizeProviderCode(recipient?.status, 'rejected')}`,
+        message: 'Africa\u2019s Talking rejected the message',
       };
     } catch (error) {
       return {
@@ -217,7 +221,7 @@ export class AfricasTalkingProvider implements Provider {
         typeof body.status === 'string' ? body.status : (body.deliveryStatus as string | undefined),
       ),
       occurredAt,
-      response: body,
+      response: redactProviderResponse(body),
     };
   }
 
@@ -229,14 +233,14 @@ export class AfricasTalkingProvider implements Provider {
       return {
         outcome: 'accepted',
         providerMessageId: recipient.messageId,
-        response: body,
+        response: redactProviderResponse(body),
       };
     }
 
     return {
       outcome: 'unknown',
       code: 'africastalking_unrecognized_response',
-      message: body?.SMSMessageData?.Message ?? 'Unrecognized Africa\u2019s Talking response',
+      message: 'Unrecognized Africa\u2019s Talking response',
     };
   }
 }

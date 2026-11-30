@@ -8,6 +8,10 @@ import { InMemoryChallengeStore } from '../../../../src/infrastructure/database/
 import { InMemoryDeliveryStore } from '../../../../src/infrastructure/database/adapters/in-memory/delivery.store.js';
 import { InMemoryDeliveryQueue } from '../../../../src/infrastructure/queue/in-memory/in-memory-delivery.queue.js';
 import { DeliveryService } from '../../../../src/modules/delivery/delivery.service.js';
+import type {
+  DeliveryEvent,
+  DeliveryEventPublisher,
+} from '../../../../src/modules/delivery/events.js';
 import { deliveryIdempotencyKey } from '../../../../src/modules/delivery/idempotency.js';
 import type { RequestOtpResult } from '../../../../src/modules/otp/types.js';
 import { InMemoryRateLimiter } from '../../../../src/modules/otp/rate-limiter.js';
@@ -91,6 +95,20 @@ interface BuildOptions {
   maxAttempts?: number;
   retryBaseSeconds?: number;
   retryMaxSeconds?: number;
+  events?: DeliveryEventPublisher | null;
+  onEventError?: (error: unknown, event: DeliveryEvent) => void;
+}
+
+class RecordingPublisher implements DeliveryEventPublisher {
+  readonly events: DeliveryEvent[] = [];
+  fail = false;
+
+  async publish(event: DeliveryEvent): Promise<void> {
+    if (this.fail) {
+      throw new Error('publish failed');
+    }
+    this.events.push(event);
+  }
 }
 
 function build(options: BuildOptions = {}) {
@@ -125,6 +143,8 @@ function build(options: BuildOptions = {}) {
     maxAttempts: options.maxAttempts ?? 3,
     retryBaseSeconds: options.retryBaseSeconds ?? 10,
     retryMaxSeconds: options.retryMaxSeconds ?? 60,
+    events: options.events ?? null,
+    onEventError: options.onEventError,
   });
 
   return {
@@ -216,6 +236,76 @@ describe('DeliveryService.enqueueOtpDelivery', () => {
     expect(bundle.queue.size).toBe(1);
   });
 
+  it('publishes a minimal queued event without destination or code', async () => {
+    const publisher = new RecordingPublisher();
+    const bundle = build({ events: publisher });
+    const created = await createChallenge(bundle);
+
+    const record = await enqueue(bundle, created);
+
+    expect(publisher.events).toHaveLength(1);
+    expect(publisher.events[0]).toMatchObject({
+      tenantId: 'tenant-a',
+      deliveryId: record.id,
+      challengeId: created.challenge.id,
+      channel: 'sms',
+      provider: 'fake',
+      state: 'queued',
+      type: 'otp.delivery.queued',
+      key: `delivery:${record.id}:queued`,
+      attempt: 1,
+    });
+    const serialized = JSON.stringify(publisher.events[0]);
+    expect(serialized).not.toContain('+15551234567');
+    expect(serialized).not.toContain(created.code);
+  });
+
+  it('does not break enqueue when the event publisher fails', async () => {
+    const publisher = new RecordingPublisher();
+    publisher.fail = true;
+    const errors: unknown[] = [];
+    const bundle = build({
+      events: publisher,
+      onEventError: (error) => errors.push(error),
+    });
+    const created = await createChallenge(bundle);
+
+    const record = await enqueue(bundle, created);
+
+    expect(record.state).toBe('queued');
+    expect(errors).toHaveLength(1);
+  });
+
+  it('surfaces a publisher failure when no error handler is configured', async () => {
+    const publisher = new RecordingPublisher();
+    publisher.fail = true;
+    const bundle = build({ events: publisher });
+    const created = await createChallenge(bundle);
+
+    await expect(enqueue(bundle, created)).rejects.toThrow('publish failed');
+    await expect(
+      bundle.deliveryStore.findByChallengeId('tenant-a', created.challenge.id),
+    ).resolves.toMatchObject({
+      state: 'queued',
+    });
+  });
+
+  it('does not break enqueue when the event error handler throws', async () => {
+    const publisher = new RecordingPublisher();
+    publisher.fail = true;
+    const bundle = build({
+      events: publisher,
+      onEventError: () => {
+        throw new Error('handler failed');
+      },
+    });
+    const created = await createChallenge(bundle);
+
+    const record = await enqueue(bundle, created);
+
+    expect(record.state).toBe('queued');
+  });
+
   it('rejects an unknown provider', async () => {
     const bundle = build();
     const created = await createChallenge(bundle);
@@ -275,6 +365,49 @@ describe('DeliveryService.processJob', () => {
     expect(bundle.queue.deadLetterEntries).toHaveLength(0);
   });
 
+  it('publishes accepted and failed events after durable transitions', async () => {
+    const publisher = new RecordingPublisher();
+    const bundle = build({
+      events: publisher,
+      providerResults: [{ outcome: 'accepted', providerMessageId: 'msg_1' }],
+    });
+    const created = await createChallenge(bundle);
+    const record = await enqueue(bundle, created);
+
+    await bundle.service.processJob(bundle.queue.dequeue()!);
+
+    expect(publisher.events.map((event) => event.type)).toEqual([
+      'otp.delivery.queued',
+      'otp.delivery.accepted',
+    ]);
+    expect(publisher.events[1]).toMatchObject({
+      deliveryId: record.id,
+      state: 'accepted',
+      key: `delivery:${record.id}:accepted`,
+    });
+  });
+
+  it('publishes failed events for terminal provider errors', async () => {
+    const publisher = new RecordingPublisher();
+    const bundle = build({
+      events: publisher,
+      providerResults: [
+        { outcome: 'permanent_error', code: 'invalid_number', message: 'Number rejected' },
+      ],
+    });
+    const created = await createChallenge(bundle);
+    const record = await enqueue(bundle, created);
+
+    await bundle.service.processJob(bundle.queue.dequeue()!);
+
+    expect(publisher.events.at(-1)).toMatchObject({
+      deliveryId: record.id,
+      state: 'failed',
+      type: 'otp.delivery.failed',
+      failureCode: 'invalid_number',
+      key: `delivery:${record.id}:failed`,
+    });
+  });
   it('ignores a duplicate job after acceptance', async () => {
     const bundle = build();
     const created = await createChallenge(bundle);
@@ -358,6 +491,31 @@ describe('DeliveryService.processJob', () => {
       attempt: 2,
       providerMessageId: 'msg_retry',
     });
+  });
+
+  it('clamps provider retry-after delays to the configured maximum', async () => {
+    const bundle = build({
+      retryMaxSeconds: 5,
+      providerResults: [
+        {
+          outcome: 'transient_error',
+          code: 'provider_busy',
+          message: 'Try later',
+          retryAfterSeconds: 9999,
+        },
+        { outcome: 'accepted', providerMessageId: 'msg_retry' },
+      ],
+    });
+    const created = await createChallenge(bundle);
+    const record = await enqueue(bundle, created);
+
+    const result = await bundle.service.processJob(bundle.queue.dequeue()!);
+
+    expect(result).toMatchObject({ outcome: 'retry_scheduled', deliveryId: record.id });
+    if (result.outcome !== 'retry_scheduled') {
+      throw new Error('expected retry');
+    }
+    expect(result.nextAttemptAt.getTime()).toBe(START.getTime() + 5_000);
   });
 
   it('fails after exhausting retries and dead-letters the job', async () => {

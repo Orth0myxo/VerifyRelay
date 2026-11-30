@@ -19,7 +19,7 @@ const TRANSITIONS: Record<DeliveryState, readonly DeliveryState[]> = {
   delivered: [],
   failed: [],
   expired: [],
-  unknown: ['delivered', 'failed'],
+  unknown: ['accepted', 'sent', 'delivered', 'failed'],
 };
 
 export function canTransition(from: DeliveryState, to: DeliveryState): boolean {

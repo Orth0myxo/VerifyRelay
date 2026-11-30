@@ -1,0 +1,685 @@
+{
+  "info": {
+    "_postman_id": "f4e6f6d2-6e2b-4a5f-9f5d-6c0f8a4b1c2d",
+    "name": "OTP Infrastructure API",
+    "description": "Tenant-authenticated OTP API. Bootstrap a tenant and API key first; the API key is shown once. Do not run live SMS/Telegram requests until a provider and test recipient are approved. Provider callbacks require the provider-specific HMAC secret and a public HTTPS URL. Outbound webhook endpoints receive signed otp.delivery.* events from the delivery outbox.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{apiKey}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "apiKey",
+      "value": "paste-api-key-here",
+      "type": "string"
+    },
+    {
+      "key": "tenantId",
+      "value": "paste-tenant-id",
+      "type": "string"
+    },
+    {
+      "key": "destination",
+      "value": "+2348000000000",
+      "type": "string"
+    },
+    {
+      "key": "externalRef",
+      "value": "user-42",
+      "type": "string"
+    },
+    {
+      "key": "provider",
+      "value": "termii",
+      "type": "string"
+    },
+    {
+      "key": "challengeId",
+      "value": "paste-challenge-id",
+      "type": "string"
+    },
+    {
+      "key": "code",
+      "value": "123456",
+      "type": "string"
+    },
+    {
+      "key": "deliveryId",
+      "value": "paste-delivery-id",
+      "type": "string"
+    },
+    {
+      "key": "telegramLinkToken",
+      "value": "paste-telegram-link-token",
+      "type": "string"
+    },
+    {
+      "key": "telegramDeepLink",
+      "value": "https://t.me/your_bot?start=paste-telegram-link-token",
+      "type": "string"
+    },
+    {
+      "key": "telegramChatId",
+      "value": "123456789",
+      "type": "string"
+    },
+    {
+      "key": "telegramWebhookSecret",
+      "value": "paste-telegram-webhook-secret",
+      "type": "string"
+    },
+    {
+      "key": "providerMessageId",
+      "value": "paste-provider-message-id",
+      "type": "string"
+    },
+    {
+      "key": "providerWebhookSecret",
+      "value": "paste-provider-webhook-secret",
+      "type": "string"
+    },
+    {
+      "key": "providerEventDate",
+      "value": "2026-01-01T00:00:00.000Z",
+      "type": "string"
+    },
+    {
+      "key": "webhookReceiverUrl",
+      "value": "https://example.com/otp-events",
+      "type": "string"
+    },
+    {
+      "key": "endpointId",
+      "value": "paste-webhook-endpoint-id",
+      "type": "string"
+    },
+    {
+      "key": "outboundWebhookSecret",
+      "value": "paste-outbound-webhook-secret",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Operations",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "health"]
+            },
+            "description": "Liveness. Does not require authentication."
+          },
+          "response": []
+        },
+        {
+          "name": "Readiness",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/ready",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "ready"]
+            },
+            "description": "Readiness. Checks the database when a PostgreSQL connection is configured."
+          },
+          "response": []
+        },
+        {
+          "name": "Metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/metrics",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "metrics"]
+            },
+            "description": "Prometheus text exposition. Disabled when METRICS_ENABLED=false."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "OTP",
+      "item": [
+        {
+          "name": "Request OTP - SMS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.challengeId) {",
+                  "  pm.collectionVariables.set('challengeId', json.data.challengeId);",
+                  "}",
+                  "if (json.data && json.data.delivery && json.data.delivery.id) {",
+                  "  pm.collectionVariables.set('deliveryId', json.data.delivery.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"sms\",\n  \"destination\": \"{{destination}}\",\n  \"externalRef\": \"{{externalRef}}\",\n  \"provider\": \"{{provider}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/otp/request",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "otp", "request"]
+            },
+            "description": "Requires scope otp:request. The provider is optional only when the tenant has primary_provider configured; otherwise pass termii or africastalking explicitly. The OTP code is never returned."
+          },
+          "response": []
+        },
+        {
+          "name": "Request OTP - Telegram",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.challengeId) {",
+                  "  pm.collectionVariables.set('challengeId', json.data.challengeId);",
+                  "}",
+                  "if (json.data && json.data.delivery && json.data.delivery.id) {",
+                  "  pm.collectionVariables.set('deliveryId', json.data.delivery.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"telegram\",\n  \"externalRef\": \"{{externalRef}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/otp/request",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "otp", "request"]
+            },
+            "description": "Requires telegram_enabled=true and an active link for externalRef. Complete the Telegram link flow before running this request."
+          },
+          "response": []
+        },
+        {
+          "name": "Resend OTP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.challengeId) {",
+                  "  pm.collectionVariables.set('challengeId', json.data.challengeId);",
+                  "}",
+                  "if (json.data && json.data.delivery && json.data.delivery.id) {",
+                  "  pm.collectionVariables.set('deliveryId', json.data.delivery.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challengeId\": \"{{challengeId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/otp/resend",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "otp", "resend"]
+            },
+            "description": "Requires scope otp:resend and the tenant resend cooldown. Resend reuses the provider from the latest delivery when it is still configured; otherwise tenant primary/fallback selection applies."
+          },
+          "response": []
+        },
+        {
+          "name": "Verify OTP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Business result present', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data).to.have.property('status');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challengeId\": \"{{challengeId}}\",\n  \"code\": \"{{code}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/otp/verify",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "otp", "verify"]
+            },
+            "description": "Requires scope otp:verify. Returns 200 with a business status: verified, invalid, expired, locked, invalidated, already_verified, or not_found. The code must be 4-10 digits."
+          },
+          "response": []
+        },
+        {
+          "name": "Get OTP Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.challengeId) {",
+                  "  pm.collectionVariables.set('challengeId', json.data.challengeId);",
+                  "}",
+                  "if (json.data && json.data.delivery && json.data.delivery.id) {",
+                  "  pm.collectionVariables.set('deliveryId', json.data.delivery.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/otp/{{challengeId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "otp", "{{challengeId}}", "status"]
+            },
+            "description": "Requires scope otp:status. Returns the challenge status and latest delivery state/provider/attempt timestamps. The full destination, OTP code, hashes, provider message id and failure reason are not returned."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Telegram",
+      "item": [
+        {
+          "name": "Create Link",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.token) {",
+                  "  pm.collectionVariables.set('telegramLinkToken', json.data.token);",
+                  "}",
+                  "if (json.data && json.data.deepLink) {",
+                  "  pm.collectionVariables.set('telegramDeepLink', json.data.deepLink);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalRef\": \"{{externalRef}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/telegram/links",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "telegram", "links"]
+            },
+            "description": "Requires scope telegram:link. Returns a one-time token, deepLink, and expiresAt. Open deepLink in Telegram and send /start; production Telegram calls the webhook automatically."
+          },
+          "response": []
+        },
+        {
+          "name": "Simulate Telegram /start",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Link completed', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.kind).to.eql('linked');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Telegram-Bot-Api-Secret-Token",
+                "value": "{{telegramWebhookSecret}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": {\n    \"text\": \"/start {{telegramLinkToken}}\",\n    \"chat\": {\n      \"id\": {{telegramChatId}},\n      \"type\": \"private\"\n    },\n    \"from\": {\n      \"id\": {{telegramChatId}},\n      \"is_bot\": false\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/webhooks/telegram",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "webhooks", "telegram"]
+            },
+            "description": "Simulates the Telegram update that completes a link. The header must equal TELEGRAM_WEBHOOK_SECRET. In production, configure Telegram setWebhook with this secret_token."
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke Link",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/telegram/links/{{externalRef}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "telegram", "links", "{{externalRef}}"]
+            },
+            "description": "Requires scope telegram:link. Returns { revoked, externalRef }."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Provider callbacks",
+      "item": [
+        {
+          "name": "Termii callback",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "pm.collectionVariables.set('providerEventDate', new Date().toISOString());",
+                  "const secret = pm.collectionVariables.get('providerWebhookSecret');",
+                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
+                  "const signature = CryptoJS.HmacSHA256(body, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: 'x-termii-signature', value: signature });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message_id\": \"{{providerMessageId}}\",\n  \"status\": \"delivered\",\n  \"date\": \"{{providerEventDate}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/webhooks/providers/termii?tenantId={{tenantId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "webhooks", "providers", "termii"],
+              "query": [
+                {
+                  "key": "tenantId",
+                  "value": "{{tenantId}}"
+                }
+              ]
+            },
+            "description": "Simulates a Termii delivery callback. providerMessageId is internal: read it from delivery_records.provider_message_id. The pre-request script signs the raw JSON body with HMAC-SHA256 using providerWebhookSecret. Confirm Termii's real signature header before enabling production callbacks."
+          },
+          "response": []
+        },
+        {
+          "name": "Africa's Talking callback",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "pm.collectionVariables.set('providerEventDate', new Date().toISOString());",
+                  "const secret = pm.collectionVariables.get('providerWebhookSecret');",
+                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
+                  "const signature = CryptoJS.HmacSHA256(body, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: 'x-africastalking-signature', value: signature });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messageId\": \"{{providerMessageId}}\",\n  \"status\": \"delivered\",\n  \"date\": \"{{providerEventDate}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/webhooks/providers/africastalking?tenantId={{tenantId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "webhooks", "providers", "africastalking"],
+              "query": [
+                {
+                  "key": "tenantId",
+                  "value": "{{tenantId}}"
+                }
+              ]
+            },
+            "description": "Simulates an Africa's Talking delivery callback. providerMessageId is internal: read it from delivery_records.provider_message_id. The pre-request script signs the raw JSON body with HMAC-SHA256 using providerWebhookSecret. Confirm Africa's Talking's real signature header before enabling production callbacks."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Outbound webhooks",
+      "item": [
+        {
+          "name": "Create Endpoint",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.endpoint && json.data.endpoint.id) {",
+                  "  pm.collectionVariables.set('endpointId', json.data.endpoint.id);",
+                  "}",
+                  "if (json.data && json.data.secret) {",
+                  "  pm.collectionVariables.set('outboundWebhookSecret', json.data.secret);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"url\": \"{{webhookReceiverUrl}}\",\n  \"description\": \"Postman test endpoint\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/webhooks/endpoints",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "webhooks", "endpoints"]
+            },
+            "description": "Requires scope admin. The response includes the signing secret once. Delivery transitions publish otp.delivery.queued, accepted, sent, delivered, failed, expired and unknown events through the durable outbox."
+          },
+          "response": []
+        },
+        {
+          "name": "List Endpoints",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/webhooks/endpoints",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "webhooks", "endpoints"]
+            },
+            "description": "Requires scope admin."
+          },
+          "response": []
+        },
+        {
+          "name": "Disable Endpoint",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/webhooks/endpoints/{{endpointId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "webhooks", "endpoints", "{{endpointId}}"]
+            },
+            "description": "Requires scope admin. Returns { id, status }."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

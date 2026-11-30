@@ -74,9 +74,9 @@ jobs:
       - run: npm ci
       - name: Generate throwaway test secrets
         run: |
-          echo "OTP_HASH_PEPPER=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
-          echo "QUEUE_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
-          echo "WEBHOOK_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "OTP_HASH_PEPPER=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "QUEUE_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "WEBHOOK_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Apply migrations
         run: npm run db:migrate
       - name: Run integration tests
@@ -95,15 +95,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Generate throwaway container secrets
         run: |
-          echo "OTP_HASH_PEPPER=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
-          echo "QUEUE_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
-          echo "WEBHOOK_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "OTP_HASH_PEPPER=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "QUEUE_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "WEBHOOK_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "POSTGRES_RUNTIME_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "POSTGRES_WORKER_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "POSTGRES_USER=otp" >> "$GITHUB_ENV"
+          echo "POSTGRES_DB=otp" >> "$GITHUB_ENV"
+          echo "POSTGRES_RUNTIME_USER=otp_runtime" >> "$GITHUB_ENV"
+          echo "POSTGRES_WORKER_USER=otp_worker" >> "$GITHUB_ENV"
       - name: Validate Compose configuration and images
         run: |
           docker compose config --quiet
           services="$(docker compose config --services | sort | tr '\n' ' ')"
-          for service in postgres redis migrate api worker; do
+          for service in postgres redis migrate runtime-role api worker; do
             echo "$services" | grep -qw "$service" || { echo "Missing service: $service"; exit 1; }
           done
           images="$(docker compose config --images | sort -u)"
@@ -123,13 +129,13 @@ jobs:
           done
           docker compose logs
           exit 1
-      - name: Verify worker process
+      - name: Wait for worker readiness
         run: |
           for attempt in $(seq 1 30); do
-            if docker compose exec -T worker node -e "process.exit(0)" >/dev/null 2>&1; then
+            if docker compose exec -T worker node -e "fetch('http://127.0.0.1:3001/v1/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
               exit 0
             fi
-            sleep 1
+            sleep 2
           done
           docker compose logs worker
           exit 1
@@ -138,9 +144,43 @@ jobs:
           curl --fail http://127.0.0.1:3000/v1/health
           curl --fail http://127.0.0.1:3000/v1/metrics
           docker compose exec -T api node -e "if (process.getuid() === 0) process.exit(1)"
-      - name: Bootstrap a tenant without printing credentials
+      - name: Verify API uses the runtime database role
         run: |
-          docker compose exec -T api node dist/cli/bootstrap.js ci-smoke "CI Smoke" > /tmp/bootstrap.json
+          docker compose exec -T api node -e "
+            const url = new URL(process.env.DATABASE_URL);
+            if (url.username !== process.env.POSTGRES_RUNTIME_USER) {
+              console.error('API is not using the runtime database role');
+              process.exit(1);
+            }
+            console.log('runtime database role:', url.username);
+          "
+      - name: Verify runtime role cannot read the migration ledger
+        run: |
+          if docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            -v ON_ERROR_STOP=1 \
+            -c "SET ROLE \"$POSTGRES_RUNTIME_USER\"; SELECT 1 FROM _migrations LIMIT 1;" \
+            >/dev/null 2>&1; then
+            echo "runtime role unexpectedly read _migrations" >&2
+            exit 1
+          fi
+      - name: Verify API role cannot execute maintenance helpers
+        run: |
+          if docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            -v ON_ERROR_STOP=1 \
+            -c "SET ROLE \"$POSTGRES_RUNTIME_USER\"; SELECT app_delete_terminal_challenges(now(), 1);" \
+            >/dev/null 2>&1; then
+            echo "API runtime role unexpectedly executed a maintenance helper" >&2
+            exit 1
+          fi
+      - name: Verify worker role can execute maintenance helpers
+        run: |
+          docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            -v ON_ERROR_STOP=1 \
+            -c "SET ROLE \"$POSTGRES_WORKER_USER\"; SELECT app_delete_terminal_challenges(now(), 1);" \
+            >/dev/null
+      - name: Bootstrap a tenant as the database owner without printing credentials
+        run: |
+          docker compose run --rm --no-deps migrate node dist/cli/bootstrap.js ci-smoke "CI Smoke" > /tmp/bootstrap.json
           grep -q '"tenantId"' /tmp/bootstrap.json
           grep -q '"keyId"' /tmp/bootstrap.json
           rm -f /tmp/bootstrap.json

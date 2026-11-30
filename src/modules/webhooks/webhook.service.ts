@@ -268,7 +268,10 @@ export class OutboundWebhookService {
     if (Number.isNaN(date)) {
       return undefined;
     }
-    return Math.max(1, Math.ceil((date - this.now().getTime()) / 1000));
+    return Math.min(
+      this.retryMaxSeconds,
+      Math.max(1, Math.ceil((date - this.now().getTime()) / 1000)),
+    );
   }
 
   async getDelivery(tenantId: string, deliveryId: string): Promise<WebhookDelivery | null> {

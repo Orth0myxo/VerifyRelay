@@ -12,10 +12,24 @@ export interface TelegramBotClientOptions {
 
 interface TelegramApiResponse {
   ok?: boolean;
-  result?: { message_id?: number; chat?: { id?: number } };
+  result?: { message_id?: number; date?: number };
   description?: string;
   error_code?: number;
   parameters?: { retry_after?: number };
+}
+
+function safeTelegramResponse(body: TelegramApiResponse): unknown {
+  const messageId = body.result?.message_id;
+  if (messageId === undefined) {
+    return { ok: true };
+  }
+  return {
+    ok: true,
+    result: {
+      message_id: messageId,
+      ...(typeof body.result?.date === 'number' ? { date: body.result.date } : {}),
+    },
+  };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -55,7 +69,7 @@ export class TelegramBotClient {
         return {
           outcome: 'transient_error',
           code: 'telegram_rate_limited',
-          message: body?.description ?? 'Telegram rate limit exceeded',
+          message: 'Telegram rate limit exceeded',
           ...(body?.parameters?.retry_after !== undefined
             ? { retryAfterSeconds: body.parameters.retry_after }
             : {}),
@@ -66,7 +80,7 @@ export class TelegramBotClient {
         return {
           outcome: 'transient_error',
           code: `telegram_http_${response.status}`,
-          message: body?.description ?? response.body.slice(0, 500),
+          message: 'Telegram request failed',
         };
       }
 
@@ -74,7 +88,7 @@ export class TelegramBotClient {
         return {
           outcome: 'accepted',
           providerMessageId: String(body.result.message_id),
-          response: body,
+          response: safeTelegramResponse(body),
         };
       }
 
@@ -82,7 +96,7 @@ export class TelegramBotClient {
         return {
           outcome: 'permanent_error',
           code: `telegram_${errorCode}`,
-          message: body?.description ?? 'Telegram rejected the message',
+          message: 'Telegram rejected the message',
         };
       }
 

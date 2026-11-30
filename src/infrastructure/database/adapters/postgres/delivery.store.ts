@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { DatabaseHandle } from '../../connection.js';
 import { withTenant } from '../../context.js';
 import { deliveryRecords } from '../../schema.js';
@@ -119,8 +119,28 @@ export class PostgresDeliveryStore implements DeliveryStore {
     });
   }
 
+  async findByChallengeId(tenantId: string, challengeId: string): Promise<DeliveryRecord | null> {
+    return withTenant(this.handle, tenantId, async (db) => {
+      const [row] = await db
+        .select()
+        .from(deliveryRecords)
+        .where(
+          and(eq(deliveryRecords.tenantId, tenantId), eq(deliveryRecords.challengeId, challengeId)),
+        )
+        .orderBy(
+          desc(deliveryRecords.codeVersion),
+          desc(deliveryRecords.createdAt),
+          desc(deliveryRecords.id),
+        )
+        .limit(1);
+
+      return row ? mapDelivery(row) : null;
+    });
+  }
+
   async findByProviderMessageId(
     tenantId: string,
+    provider: string,
     providerMessageId: string,
   ): Promise<DeliveryRecord | null> {
     return withTenant(this.handle, tenantId, async (db) => {
@@ -130,6 +150,7 @@ export class PostgresDeliveryStore implements DeliveryStore {
         .where(
           and(
             eq(deliveryRecords.tenantId, tenantId),
+            eq(deliveryRecords.provider, provider),
             eq(deliveryRecords.providerMessageId, providerMessageId),
           ),
         )
@@ -158,7 +179,7 @@ export class PostgresDeliveryStore implements DeliveryStore {
     deliveryId: string,
     input: MarkAcceptedInput,
   ): Promise<DeliveryRecord | null> {
-    return this.transition(tenantId, deliveryId, ['processing'], {
+    return this.transition(tenantId, deliveryId, ['processing', 'unknown'], {
       state: 'accepted',
       providerMessageId: input.providerMessageId,
       providerAcceptedAt: input.at,
@@ -180,7 +201,7 @@ export class PostgresDeliveryStore implements DeliveryStore {
     deliveryId: string,
     at: Date,
   ): Promise<DeliveryRecord | null> {
-    return this.transition(tenantId, deliveryId, ['accepted', 'sent'], {
+    return this.transition(tenantId, deliveryId, ['accepted', 'sent', 'unknown'], {
       state: 'delivered',
       deliveredAt: at,
       updatedAt: at,
@@ -214,7 +235,7 @@ export class PostgresDeliveryStore implements DeliveryStore {
     deliveryId: string,
     input: MarkFailureInput,
   ): Promise<DeliveryRecord | null> {
-    return this.fail(tenantId, deliveryId, 'unknown', ['processing'], input);
+    return this.fail(tenantId, deliveryId, 'unknown', ['processing', 'accepted', 'sent'], input);
   }
 
   async scheduleRetry(

@@ -127,9 +127,7 @@ export const deliveryRecords = pgTable(
     tenantId: uuid('tenant_id')
       .notNull()
       .references(() => tenants.id, { onDelete: 'cascade' }),
-    challengeId: text('challenge_id')
-      .notNull()
-      .references(() => otpChallenges.id, { onDelete: 'cascade' }),
+    challengeId: text('challenge_id').notNull(),
     channel: otpChannelEnum('channel').notNull(),
     provider: text('provider').notNull(),
     providerMessageId: text('provider_message_id'),
@@ -159,6 +157,9 @@ export const deliveryRecords = pgTable(
   (table) => [
     index('delivery_records_tenant_challenge_idx').on(table.tenantId, table.challengeId),
     index('delivery_records_provider_message_idx').on(table.providerMessageId),
+    uniqueIndex('delivery_records_tenant_provider_message_idx')
+      .on(table.tenantId, table.provider, table.providerMessageId)
+      .where(sql`provider_message_id IS NOT NULL`),
   ],
 );
 
@@ -179,7 +180,9 @@ export const telegramLinks = pgTable(
   },
   (table) => [
     uniqueIndex('telegram_links_tenant_external_idx').on(table.tenantId, table.externalRef),
-    uniqueIndex('telegram_links_tenant_chat_idx').on(table.tenantId, table.chatId),
+    uniqueIndex('telegram_links_tenant_chat_active_idx')
+      .on(table.tenantId, table.chatId)
+      .where(sql`status = 'active'`),
   ],
 );
 

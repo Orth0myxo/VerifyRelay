@@ -52,6 +52,7 @@ custom carrier gateways and analytics dashboards are explicitly out of scope.
 - Outbound webhooks: [docs/architecture/webhooks.md](./docs/architecture/webhooks.md)
 - Monitoring: [docs/operations/monitoring.md](./docs/operations/monitoring.md)
 - Deployment: [docs/deployment/docker.md](./docs/deployment/docker.md)
+- Railway deployment: [docs/deployment/railway.md](./docs/deployment/railway.md)
 - Integration quickstart: [docs/integration/quickstart.md](./docs/integration/quickstart.md)
 - OpenAPI: [docs/api/openapi.yaml](./docs/api/openapi.yaml)
 - Deferred integration tests: [docs/testing/deferred-integration-tests.md](./docs/testing/deferred-integration-tests.md)

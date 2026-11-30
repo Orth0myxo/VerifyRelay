@@ -15,6 +15,16 @@ function clone(record: DeliveryRecord): DeliveryRecord {
   return { ...record };
 }
 
+function isNewerDelivery(candidate: DeliveryRecord, current: DeliveryRecord): boolean {
+  if (candidate.codeVersion !== current.codeVersion) {
+    return candidate.codeVersion > current.codeVersion;
+  }
+  if (candidate.createdAt.getTime() !== current.createdAt.getTime()) {
+    return candidate.createdAt.getTime() > current.createdAt.getTime();
+  }
+  return candidate.id > current.id;
+}
+
 export class InMemoryDeliveryStore implements DeliveryStore {
   private readonly records = new Map<string, DeliveryRecord>();
   private readonly byIdempotencyKey = new Map<string, string>();
@@ -70,12 +80,33 @@ export class InMemoryDeliveryStore implements DeliveryStore {
     return clone(record);
   }
 
+  async findByChallengeId(tenantId: string, challengeId: string): Promise<DeliveryRecord | null> {
+    let latest: DeliveryRecord | null = null;
+
+    for (const record of this.records.values()) {
+      if (record.tenantId !== tenantId || record.challengeId !== challengeId) {
+        continue;
+      }
+
+      if (!latest || isNewerDelivery(record, latest)) {
+        latest = record;
+      }
+    }
+
+    return latest ? clone(latest) : null;
+  }
+
   async findByProviderMessageId(
     tenantId: string,
+    provider: string,
     providerMessageId: string,
   ): Promise<DeliveryRecord | null> {
     for (const record of this.records.values()) {
-      if (record.tenantId === tenantId && record.providerMessageId === providerMessageId) {
+      if (
+        record.tenantId === tenantId &&
+        record.provider === provider &&
+        record.providerMessageId === providerMessageId
+      ) {
         return clone(record);
       }
     }
@@ -102,7 +133,7 @@ export class InMemoryDeliveryStore implements DeliveryStore {
     deliveryId: string,
     input: MarkAcceptedInput,
   ): Promise<DeliveryRecord | null> {
-    return this.update(tenantId, deliveryId, ['processing'], (record) => ({
+    return this.update(tenantId, deliveryId, ['processing', 'unknown'], (record) => ({
       ...record,
       state: 'accepted',
       providerMessageId: input.providerMessageId,
@@ -126,7 +157,7 @@ export class InMemoryDeliveryStore implements DeliveryStore {
     deliveryId: string,
     at: Date,
   ): Promise<DeliveryRecord | null> {
-    return this.update(tenantId, deliveryId, ['accepted', 'sent'], (record) => ({
+    return this.update(tenantId, deliveryId, ['accepted', 'sent', 'unknown'], (record) => ({
       ...record,
       state: 'delivered',
       deliveredAt: at,
@@ -161,7 +192,7 @@ export class InMemoryDeliveryStore implements DeliveryStore {
     deliveryId: string,
     input: MarkFailureInput,
   ): Promise<DeliveryRecord | null> {
-    return this.fail(tenantId, deliveryId, 'unknown', ['processing'], input);
+    return this.fail(tenantId, deliveryId, 'unknown', ['processing', 'accepted', 'sent'], input);
   }
 
   async scheduleRetry(

@@ -1,5 +1,5 @@
 import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 import { badRequest } from '../../shared/errors/index.js';
 
 export type WebhookHostResolver = (hostname: string) => Promise<string[]>;
@@ -19,72 +19,65 @@ const BLOCKED_HOSTNAMES = new Set([
 
 const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal'];
 
-function isPrivateIpv4(address: string): boolean {
-  const parts = address.split('.').map(Number);
-  if (
-    parts.length !== 4 ||
-    parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
-  ) {
-    return true;
-  }
-  const [a, b] = parts as [number, number, number, number];
+const BLOCKED_ADDRESSES = new BlockList();
 
-  if (a === 0 || a === 10 || a === 127) {
-    return true;
-  }
-  if (a === 100 && b >= 64 && b <= 127) {
-    return true;
-  }
-  if (a === 169 && b === 254) {
-    return true;
-  }
-  if (a === 172 && b >= 16 && b <= 31) {
-    return true;
-  }
-  if (a === 192 && b === 168) {
-    return true;
-  }
-  if (a === 192 && b === 0) {
-    return true;
-  }
-  if (a === 198 && (b === 18 || b === 19)) {
-    return true;
-  }
-  return a >= 224;
+for (const [address, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.88.99.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
+] as const) {
+  BLOCKED_ADDRESSES.addSubnet(address, prefix, 'ipv4');
 }
 
-function isPrivateIpv6(address: string): boolean {
-  const value = address.toLowerCase();
-
-  if (value === '::' || value === '::1') {
-    return true;
-  }
-  if (value.startsWith('fc') || value.startsWith('fd')) {
-    return true;
-  }
-  if (/^fe[89ab]/.test(value)) {
-    return true;
-  }
-  if (value.startsWith('ff')) {
-    return true;
-  }
-  if (value.startsWith('::ffff:')) {
-    return isPrivateIpv4(value.slice('::ffff:'.length));
-  }
-  if (value.startsWith('2001:db8')) {
-    return true;
-  }
-
-  return false;
+for (const [address, prefix] of [
+  ['::', 96],
+  ['::ffff:0:0:0', 96],
+  ['64:ff9b::', 96],
+  ['64:ff9b:1::', 48],
+  ['100::', 64],
+  ['2001::', 32],
+  ['2001:2::', 48],
+  ['2001:10::', 28],
+  ['2001:20::', 28],
+  ['2001:db8::', 32],
+  ['2002::', 16],
+  ['3fff::', 20],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['fec0::', 10],
+  ['ff00::', 8],
+] as const) {
+  BLOCKED_ADDRESSES.addSubnet(address, prefix, 'ipv6');
 }
 
 export function isPrivateAddress(address: string): boolean {
-  const family = isIP(address);
+  const normalized = address
+    .replace(/^\[|\]$/g, '')
+    .split('%')[0]
+    ?.toLowerCase();
+
+  if (!normalized) {
+    return true;
+  }
+
+  const family = isIP(normalized);
   if (family === 4) {
-    return isPrivateIpv4(address);
+    return BLOCKED_ADDRESSES.check(normalized, 'ipv4');
   }
   if (family === 6) {
-    return isPrivateIpv6(address.replace(/^\[|\]$/g, ''));
+    return BLOCKED_ADDRESSES.check(normalized, 'ipv6');
   }
   return true;
 }

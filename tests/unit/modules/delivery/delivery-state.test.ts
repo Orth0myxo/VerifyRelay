@@ -14,7 +14,10 @@ describe('delivery state machine', () => {
     expect(canTransition('sent', 'delivered')).toBe(true);
     expect(canTransition('processing', 'queued')).toBe(true);
     expect(canTransition('processing', 'unknown')).toBe(true);
+    expect(canTransition('unknown', 'accepted')).toBe(true);
+    expect(canTransition('unknown', 'sent')).toBe(true);
     expect(canTransition('unknown', 'delivered')).toBe(true);
+    expect(canTransition('unknown', 'failed')).toBe(true);
   });
 
   it('rejects skipped or backwards transitions', () => {
@@ -23,6 +26,7 @@ describe('delivery state machine', () => {
     expect(canTransition('accepted', 'processing')).toBe(false);
     expect(canTransition('delivered', 'failed')).toBe(false);
     expect(canTransition('expired', 'queued')).toBe(false);
+    expect(canTransition('delivered', 'unknown')).toBe(false);
   });
 
   it('marks delivered, failed and expired as terminal', () => {

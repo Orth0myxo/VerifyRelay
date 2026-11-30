@@ -8,6 +8,7 @@ describe('loadEnv', () => {
     expect(env.NODE_ENV).toBe('development');
     expect(env.HOST).toBe('0.0.0.0');
     expect(env.PORT).toBe(3000);
+    expect(env.WORKER_HEALTH_PORT).toBe(3001);
     expect(env.LOG_LEVEL).toBe('info');
     expect(env.SERVICE_NAME).toBe('otp-infrastructure');
     expect(env.SERVICE_VERSION).toBe('0.1.0');
@@ -17,12 +18,14 @@ describe('loadEnv', () => {
 
   it('coerces and validates the port', () => {
     expect(loadEnv({ PORT: '8080' }).PORT).toBe(8080);
+    expect(loadEnv({ WORKER_HEALTH_PORT: '8081' }).WORKER_HEALTH_PORT).toBe(8081);
   });
 
   it('rejects an out-of-range port', () => {
     expect(() => loadEnv({ PORT: '0' })).toThrow(/Invalid environment configuration/);
     expect(() => loadEnv({ PORT: '70000' })).toThrow(/Invalid environment configuration/);
     expect(() => loadEnv({ PORT: 'abc' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadEnv({ WORKER_HEALTH_PORT: '0' })).toThrow(/Invalid environment configuration/);
   });
 
   it('rejects an unknown log level', () => {

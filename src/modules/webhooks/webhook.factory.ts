@@ -4,8 +4,8 @@ import {
   parseQueueEncryptionKey,
 } from '../../infrastructure/crypto/aes-gcm-payload-cipher.js';
 import type { WebhookStore } from '../../infrastructure/database/interfaces/webhook-store.js';
-import { FetchHttpClient } from '../../infrastructure/http/http-client.js';
 import type { HttpClient } from '../../infrastructure/http/http-client.js';
+import { SafeWebhookHttpClient } from './safe-http-client.js';
 import { OutboundWebhookService } from './webhook.service.js';
 
 export interface OutboundWebhookFactoryOptions {
@@ -31,7 +31,7 @@ export function createOutboundWebhookService(
   return new OutboundWebhookService({
     store: options.store,
     cipher,
-    http: options.http ?? new FetchHttpClient(),
+    http: options.http ?? new SafeWebhookHttpClient(),
     allowInsecure: env.WEBHOOK_ALLOW_INSECURE === 'true',
     allowedHosts,
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),

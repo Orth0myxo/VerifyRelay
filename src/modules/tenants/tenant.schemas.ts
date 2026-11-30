@@ -1,6 +1,15 @@
 import { z } from 'zod';
 import { API_SCOPES } from '../auth/types.js';
 
+const smsProviderNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine((value) => value.toLowerCase() !== 'telegram', {
+    message: 'Telegram is a channel provider, not an SMS provider',
+  });
+
 export const tenantConfigInputSchema = z.object({
   otpLength: z.number().int().min(4).max(10),
   otpTtlSeconds: z.number().int().min(60).max(3600),
@@ -9,8 +18,8 @@ export const tenantConfigInputSchema = z.object({
   maxResends: z.number().int().min(0).max(20),
   smsEnabled: z.boolean(),
   telegramEnabled: z.boolean(),
-  primaryProvider: z.string().trim().min(1).max(64).nullable(),
-  secondaryProvider: z.string().trim().min(1).max(64).nullable(),
+  primaryProvider: smsProviderNameSchema.nullable(),
+  secondaryProvider: smsProviderNameSchema.nullable(),
   fallbackEnabled: z.boolean(),
 });
 

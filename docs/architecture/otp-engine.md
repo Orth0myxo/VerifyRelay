@@ -105,10 +105,13 @@ used verbatim in cache keys.
 
 ## HTTP routes
 
-`src/modules/otp/otp.routes.ts` wires `POST /v1/otp/request`, `POST /v1/otp/resend` and
-`POST /v1/otp/verify`. The routes resolve the tenant policy, select a provider, enqueue
-delivery and never return the plaintext code. The verified response exposes only the
-challenge id and timestamp, not the stored hash.
+`src/modules/otp/otp.routes.ts` wires `POST /v1/otp/request`, `POST /v1/otp/resend`,
+`GET /v1/otp/:challengeId/status` and `POST /v1/otp/verify`. The routes resolve the tenant
+policy, select a provider, enqueue delivery and never return the plaintext code. Request and
+resend responses mask the destination; status exposes the challenge status and latest
+delivery metadata without the destination or hashes. Resend reuses the latest delivery
+provider when it is still configured. The verified response exposes only the challenge id and
+timestamp, not the stored hash.
 
 ## Deferred
 

@@ -29,6 +29,8 @@ executed against a live database).
 4. The worker calls the provider with the idempotency key and records the outcome.
 5. Transient errors schedule a retry with exponential backoff; permanent and ambiguous
    failures stop and are dead-lettered.
+6. Durable state transitions publish signed `otp.delivery.<state>` events to the outbound
+   webhook outbox when `OutboundWebhookService` is configured.
 
 ## State machine
 
@@ -70,6 +72,15 @@ The job envelope contains only `deliveryId`, `attempt` and the AES-256-GCM ciphe
 Plaintext code and destination exist only inside the authenticated ciphertext and in worker
 memory. The key comes from `QUEUE_ENCRYPTION_KEY` (32 bytes as base64/base64url or 64 hex
 characters) and must be shared by API and worker. Rotating it strands queued jobs.
+
+## Outbound events
+
+`DeliveryService` and `ProviderWebhookService` emit events for `queued`, `accepted`,
+`sent`, `delivered`, `failed`, `expired` and `unknown`. The event key is
+`delivery:<deliveryId>:<state>`, so the outbox deduplicates repeated notifications. Payloads
+contain ids, channel, provider, state, attempt, optional failure code and timestamp; they do
+not contain the destination, OTP code, hashes or provider failure reason. Publication errors
+are isolated from delivery processing.
 
 ## Security notes
 

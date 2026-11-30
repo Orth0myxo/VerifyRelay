@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryDeliveryStore } from '../../../../src/infrastructure/database/adapters/in-memory/delivery.store.js';
 import type { DeliveryStore } from '../../../../src/infrastructure/database/interfaces/delivery-store.js';
+import type {
+  DeliveryEvent,
+  DeliveryEventPublisher,
+} from '../../../../src/modules/delivery/events.js';
 import type { DeliveryRecord } from '../../../../src/modules/delivery/types.js';
 import { ProviderRegistry } from '../../../../src/modules/providers/registry.js';
 import type {
@@ -43,6 +47,7 @@ class SyntheticLookupStore extends InMemoryDeliveryStore {
 
   override async findByProviderMessageId(
     tenantId: string,
+    _provider: string,
     providerMessageId: string,
   ): Promise<DeliveryRecord | null> {
     if (providerMessageId !== this.providerMessageId) {
@@ -86,12 +91,33 @@ async function seedDelivery(
   return record;
 }
 
-function buildService(provider: StubProvider, store: DeliveryStore): ProviderWebhookService {
+function buildService(
+  provider: StubProvider,
+  store: DeliveryStore,
+  options: {
+    events?: DeliveryEventPublisher | null;
+    onEventError?: (error: unknown, event: DeliveryEvent) => void;
+  } = {},
+): ProviderWebhookService {
   return new ProviderWebhookService({
     providers: new ProviderRegistry([provider]),
     deliveries: store,
     now: () => later,
+    events: options.events ?? null,
+    onEventError: options.onEventError,
   });
+}
+
+class RecordingPublisher implements DeliveryEventPublisher {
+  readonly events: DeliveryEvent[] = [];
+  fail = false;
+
+  async publish(event: DeliveryEvent): Promise<void> {
+    if (this.fail) {
+      throw new Error('publish failed');
+    }
+    this.events.push(event);
+  }
 }
 
 const webhookRequest: ProviderWebhookRequest = { headers: {}, body: {} };
@@ -118,6 +144,69 @@ describe('ProviderWebhookService', () => {
     expect(record?.deliveredAt).toEqual(later);
   });
 
+  it('publishes a delivered event after reconciling the provider status', async () => {
+    const store = new InMemoryDeliveryStore();
+    await seedDelivery(store);
+    const provider = new StubProvider();
+    provider.event = { providerMessageId: 'pm-1', status: 'delivered', occurredAt: later };
+    const publisher = new RecordingPublisher();
+
+    await buildService(provider, store, { events: publisher }).handle({
+      tenantId: 'tenant-1',
+      provider: 'stub',
+      request: webhookRequest,
+    });
+
+    expect(publisher.events).toHaveLength(1);
+    expect(publisher.events[0]).toMatchObject({
+      deliveryId: 'delivery-1',
+      state: 'delivered',
+      type: 'otp.delivery.delivered',
+      key: 'delivery:delivery-1:delivered',
+    });
+    expect(JSON.stringify(publisher.events[0])).not.toContain('+15551234567');
+  });
+
+  it('publishes each durable transition when a sent event accepts a queued delivery', async () => {
+    const store = new SyntheticLookupStore('delivery-2', 'pm-2');
+    await seedDelivery(store, 'delivery-2', null);
+    const provider = new StubProvider();
+    provider.event = { providerMessageId: 'pm-2', status: 'sent', occurredAt: later };
+    const publisher = new RecordingPublisher();
+
+    await buildService(provider, store, { events: publisher }).handle({
+      tenantId: 'tenant-1',
+      provider: 'stub',
+      request: webhookRequest,
+    });
+
+    expect(publisher.events.map((event) => event.type)).toEqual([
+      'otp.delivery.accepted',
+      'otp.delivery.sent',
+    ]);
+  });
+
+  it('does not fail reconciliation when the event publisher fails', async () => {
+    const store = new InMemoryDeliveryStore();
+    await seedDelivery(store);
+    const provider = new StubProvider();
+    provider.event = { providerMessageId: 'pm-1', status: 'delivered', occurredAt: later };
+    const publisher = new RecordingPublisher();
+    publisher.fail = true;
+    const errors: unknown[] = [];
+
+    const result = await buildService(provider, store, {
+      events: publisher,
+      onEventError: (error) => errors.push(error),
+    }).handle({
+      tenantId: 'tenant-1',
+      provider: 'stub',
+      request: webhookRequest,
+    });
+
+    expect(result).toMatchObject({ status: 'delivered', changed: true });
+    expect(errors).toHaveLength(1);
+  });
   it('is idempotent for duplicate terminal events', async () => {
     const store = new InMemoryDeliveryStore();
     await seedDelivery(store);
@@ -184,6 +273,84 @@ describe('ProviderWebhookService', () => {
     });
 
     expect(result.status).toBe('unknown');
+  });
+
+  it('reconciles an unknown delivery when a delivered callback arrives', async () => {
+    const store = new InMemoryDeliveryStore();
+    await seedDelivery(store);
+    await store.markUnknown('tenant-1', 'delivery-1', {
+      code: 'provider_unknown',
+      reason: 'ambiguous',
+      at: now,
+    });
+    const provider = new StubProvider();
+    provider.event = { providerMessageId: 'pm-1', status: 'delivered', occurredAt: later };
+
+    const result = await buildService(provider, store).handle({
+      tenantId: 'tenant-1',
+      provider: 'stub',
+      request: webhookRequest,
+    });
+
+    expect(result).toMatchObject({ status: 'delivered', changed: true });
+    const record = await store.findById('tenant-1', 'delivery-1');
+    expect(record?.state).toBe('delivered');
+    expect(record?.failureCode).toBe('provider_unknown');
+  });
+
+  it('reconciles an unknown delivery when a failed callback arrives', async () => {
+    const store = new InMemoryDeliveryStore();
+    await seedDelivery(store);
+    await store.markUnknown('tenant-1', 'delivery-1', {
+      code: 'provider_unknown',
+      reason: 'ambiguous',
+      at: now,
+    });
+    const provider = new StubProvider();
+    provider.event = { providerMessageId: 'pm-1', status: 'failed', occurredAt: later };
+
+    const result = await buildService(provider, store).handle({
+      tenantId: 'tenant-1',
+      provider: 'stub',
+      request: webhookRequest,
+    });
+
+    expect(result).toMatchObject({ status: 'failed', changed: true });
+  });
+
+  it('allows a retry when applying an event throws', async () => {
+    class FlakyStore extends InMemoryDeliveryStore {
+      private failures = 1;
+
+      override async markDelivered(
+        tenantId: string,
+        deliveryId: string,
+        at: Date,
+      ): Promise<DeliveryRecord | null> {
+        if (this.failures > 0) {
+          this.failures -= 1;
+          throw new Error('temporary database failure');
+        }
+        return super.markDelivered(tenantId, deliveryId, at);
+      }
+    }
+
+    const store = new FlakyStore();
+    await seedDelivery(store);
+    const provider = new StubProvider();
+    provider.event = { providerMessageId: 'pm-1', status: 'delivered', occurredAt: later };
+    const service = buildService(provider, store);
+
+    await expect(
+      service.handle({ tenantId: 'tenant-1', provider: 'stub', request: webhookRequest }),
+    ).rejects.toThrow('temporary database failure');
+
+    const retried = await service.handle({
+      tenantId: 'tenant-1',
+      provider: 'stub',
+      request: webhookRequest,
+    });
+    expect(retried).toMatchObject({ status: 'delivered', changed: true });
   });
 
   it('rejects unknown providers and invalid signatures', async () => {

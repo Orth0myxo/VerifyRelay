@@ -38,6 +38,20 @@ describe('tenant configuration', () => {
     expect(tenantConfigInputSchema.safeParse({ ...base, maxResends: 21 }).success).toBe(false);
   });
 
+  it('rejects Telegram as an SMS provider', () => {
+    const base = DEFAULT_TENANT_CONFIG;
+
+    expect(
+      tenantConfigInputSchema.safeParse({ ...base, primaryProvider: 'telegram' }).success,
+    ).toBe(false);
+    expect(
+      tenantConfigInputSchema.safeParse({ ...base, secondaryProvider: 'TELEGRAM' }).success,
+    ).toBe(false);
+    expect(
+      tenantConfigInputSchema.safeParse({ ...base, primaryProvider: 'africastalking' }).success,
+    ).toBe(true);
+  });
+
   it('validates tenant slugs', () => {
     expect(newTenantSchema.safeParse({ slug: 'acme', name: 'Acme' }).success).toBe(true);
     expect(newTenantSchema.safeParse({ slug: 'acme-corp', name: 'Acme Corp' }).success).toBe(true);
