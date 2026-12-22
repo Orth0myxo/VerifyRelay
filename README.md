@@ -1,74 +1,88 @@
-# OTP Infrastructure
+# VerifyRelay
 
-Independent, provider-agnostic, multi-channel OTP delivery and verification service.
+VerifyRelay is a REST API for applications that send and verify one-time passwords by SMS or Telegram.
 
-Businesses integrate this service into their existing authentication systems through a
-versioned REST API. The service owns OTP generation, secure verification, expiration,
-delivery orchestration, retries, delivery tracking and abuse controls. It does not own the
-customer's user database.
+Your application keeps its user accounts and sessions. VerifyRelay generates each code, tracks delivery attempts, limits retries and checks the submitted code before it expires.
 
-## Status
+**Status:** Working. The API can run locally without a messaging account. Live delivery requires provider configuration.
 
-| Task    | Description                        | Status                                |
-| ------- | ---------------------------------- | ------------------------------------- |
-| TASK 00 | Architecture and specification     | Complete                              |
-| TASK 01 | Project foundation                 | Complete                              |
-| TASK 02 | Database and tenant foundation     | Complete (PG integration green)       |
-| TASK 03 | Core OTP engine                    | Complete (PG integration green)       |
-| TASK 04 | Queue and delivery orchestration   | Complete (Redis/PG integration green) |
-| TASK 05 | SMS provider integrations          | Complete (no live SMS)                |
-| TASK 06 | Telegram integration               | Complete (no live bot)                |
-| TASK 07 | External integration and webhooks  | Complete (no live endpoint)           |
-| TASK 08 | Security and monitoring            | Complete                              |
-| TASK 09 | Docker and deployment              | Complete (CI green)                   |
-| TASK 10 | Integration documentation          | Complete                              |
-| TASK 11 | Final testing and audit            | Complete (live integration deferred)  |
-| TASK 12 | CI integration and container tests | Complete (CI run green)               |
+## Features
 
-See [Implementation.md](./Implementation.md) for the authoritative continuation log and
-[docs/decisions](./docs/decisions) for architecture decision records.
+- Request, resend and verify codes, and look up challenge status.
+- Route SMS through Termii or Africa's Talking and link Telegram accounts.
+- Track provider events and notify client applications through webhooks.
+- Separate tenants, limit attempts and queue delivery jobs.
 
-## Scope (initial release)
+## What is in this repository
 
-- OTP generation and secure verification (SMS + Telegram).
-- Multiple interchangeable SMS providers (Termii, Africa's Talking).
-- Asynchronous delivery via Redis + BullMQ.
-- Tenant isolation, API-key auth, rate limits, webhooks.
-- Customer-owned database integration (Mode A) and optional managed storage (Mode B).
-- Docker-based deployment (validated in CI, not on the development phone).
+```text
+src/server.ts       Fastify API entry point
+src/worker.ts       Background delivery worker
+src/modules/        OTP, providers, Telegram, webhooks and monitoring
+migrations/         PostgreSQL schema changes
+tests/              Unit and integration suites
+docs/               API contract, architecture and deployment guides
+```
 
-## Non-goals (initial release)
+## Quick start
 
-Identity management, social auth, password management, billing dashboards, mobile apps,
-custom carrier gateways and analytics dashboards are explicitly out of scope.
+**Requirements:** Git, Node.js 22 or later, npm, OpenSSL and a POSIX shell.
 
-## Documentation map
+```bash
+git clone https://github.com/Orth0myxo/VerifyRelay.git
+cd VerifyRelay
+npm ci
+npm run build
+export HOST=127.0.0.1
+export OTP_HASH_PEPPER="$(openssl rand -hex 32)"
+export QUEUE_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+npm start
+```
 
-- Architecture: [docs/architecture/overview.md](./docs/architecture/overview.md)
-- OTP engine: [docs/architecture/otp-engine.md](./docs/architecture/otp-engine.md)
-- Delivery orchestration: [docs/architecture/delivery-orchestration.md](./docs/architecture/delivery-orchestration.md)
-- SMS providers: [docs/architecture/providers.md](./docs/architecture/providers.md)
-- Telegram: [docs/architecture/telegram.md](./docs/architecture/telegram.md)
-- Outbound webhooks: [docs/architecture/webhooks.md](./docs/architecture/webhooks.md)
-- Monitoring: [docs/operations/monitoring.md](./docs/operations/monitoring.md)
-- Deployment: [docs/deployment/docker.md](./docs/deployment/docker.md)
-- Railway deployment: [docs/deployment/railway.md](./docs/deployment/railway.md)
-- Integration quickstart: [docs/integration/quickstart.md](./docs/integration/quickstart.md)
-- OpenAPI: [docs/api/openapi.yaml](./docs/api/openapi.yaml)
-- Deferred integration tests: [docs/testing/deferred-integration-tests.md](./docs/testing/deferred-integration-tests.md)
-- Retention and secret rotation: [docs/security/retention.md](./docs/security/retention.md)
-- Data model: [docs/architecture/data-model.md](./docs/architecture/data-model.md)
-- Decisions: [docs/decisions](./docs/decisions)
-- Security: [docs/security/threat-model.md](./docs/security/threat-model.md)
+The API listens on port 3000. This example generates temporary settings for a local health check. Keep production values stable and outside source control.
 
-## Development environment constraints
+## Configuration
 
-The primary development environment is a lightweight Android/proot Ubuntu host:
+| Variable | Required | Purpose |
+|---|---|---|
+| `OTP_HASH_PEPPER` | Yes | Protects stored OTP hashes. Minimum 16 characters. |
+| `QUEUE_ENCRYPTION_KEY` | Yes | Encrypts queued payloads. Use 32 random bytes encoded as hex or Base64. |
+| `DATABASE_URL` | For persistent storage | Connects to PostgreSQL. |
+| `REDIS_URL` | For Redis queues | Connects the API and worker to Redis. |
+| `WEBHOOK_ENCRYPTION_KEY` | For outbound webhook secrets | Protects webhook signing material. |
 
-- Node.js 22 LTS, npm, git are available.
-- PostgreSQL, Redis and Docker are **not** installed locally by default.
-- Unit tests run locally. Integration tests run in GitHub Actions with PostgreSQL/Redis and
-  skip locally unless those services are supplied.
-- Container/Docker validation runs in **GitHub Actions**, not on the phone.
+See [.env.example](.env.example) for provider settings and the [Docker guide](docs/deployment/docker.md) for the full stack.
 
-Do not make local Docker installation a prerequisite for development.
+## Usage
+
+In a second terminal, check the API process.
+
+```bash
+curl -fsS http://127.0.0.1:3000/v1/health
+```
+
+Look for `data.status` equal to `ok`. Use the [integration guide](docs/integration/quickstart.md) and [OpenAPI contract](docs/api/openapi.yaml) to issue an authenticated challenge and verify a response.
+
+## How it works
+
+The API checks the tenant and request, creates a challenge and queues delivery. The worker contacts the provider. Provider events update delivery records. The verification endpoint checks the submitted code against the stored challenge.
+
+See [delivery orchestration](docs/architecture/delivery-orchestration.md), [SMS providers](docs/architecture/providers.md), [Telegram linking](docs/architecture/telegram.md) and [outbound webhooks](docs/architecture/webhooks.md) for channel details.
+
+## Testing and reproducing results
+
+```bash
+npm test
+```
+
+The unit suite reports results in the terminal. The [integration test guide](docs/testing/deferred-integration-tests.md) covers PostgreSQL, Redis and container checks. See the [implementation log](Implementation.md) for prior validation.
+
+## Limitations
+
+- In-memory state disappears when the process stops. A healthy API alone does not confirm SMS or Telegram delivery.
+- Live provider delivery and public callbacks were not exercised in this local check.
+- Review the [threat model](docs/security/threat-model.md), [retention policy](docs/security/retention.md) and [monitoring guide](docs/operations/monitoring.md) before deployment.
+
+## Author
+
+[Orth0myxo](https://github.com/Orth0myxo)
